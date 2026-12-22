@@ -1,11 +1,54 @@
 
 import pytest
+import uuid
+
 from app.services.cart_service import CartService
+from app.core.database import SessionLocal
+from app.models.user import User
+from app.models.commerce_db import CartRecord
 
 
 @pytest.fixture
 def service():
-    return CartService()
+    service = CartService()
+
+    user_ids = ["user1", "user2"]
+
+    with SessionLocal() as db:
+        for user_id in user_ids:
+            existing = db.query(User).filter(
+                User.id == user_id
+            ).first()
+
+            if not existing:
+                db.add(
+                    User(
+                        id=user_id,
+                        diet="veg",
+                        allergens=[],
+                        city="Bengaluru",
+                        address="Test Address",
+                        default_budget=500,
+                    )
+                )
+
+        db.commit()
+
+    # Clean test carts before each test.
+    with SessionLocal() as db:
+        db.query(CartRecord).filter(
+            CartRecord.user_id.in_(user_ids)
+        ).delete(synchronize_session=False)
+        db.commit()
+
+    yield service
+
+    # Clean up after each test.
+    with SessionLocal() as db:
+        db.query(CartRecord).filter(
+            CartRecord.user_id.in_(user_ids)
+        ).delete(synchronize_session=False)
+        db.commit()
 
 
 def test_add_item(service):

@@ -6,3 +6,5 @@ pydantic-settings
 python-dotenv
 httpx
 pytest
+python-jose[cryptography]
+passlib[bcrypt]

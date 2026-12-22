@@ -1,28 +1,27 @@
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 
 from app.schemas.cart import AddToCartRequest, UpdateCartRequest
 from app.services.cart_service import cart_service
+from app.core.security import get_current_user
 
 
 router = APIRouter(prefix="/api/cart", tags=["Cart"])
 
 
-# Temporary identity for local development only.
-# We will replace this with verified bearer-token authentication.
-DEV_USER_ID = "dev-user"
-
-
 @router.get("")
-def view_cart():
-    return cart_service.get_cart(DEV_USER_ID)
+def view_cart(user=Depends(get_current_user)):
+    return cart_service.get_cart(user.id)
 
 
 @router.post("/items")
-def add_to_cart(request: AddToCartRequest):
+def add_to_cart(
+    request: AddToCartRequest,
+    user=Depends(get_current_user)
+):
     try:
         return cart_service.add_item(
-            DEV_USER_ID,
+            user.id,
             request.dish_id,
             request.quantity
         )
@@ -31,10 +30,14 @@ def add_to_cart(request: AddToCartRequest):
 
 
 @router.put("/items/{dish_id}")
-def update_cart_item(dish_id: str, request: UpdateCartRequest):
+def update_cart_item(
+    dish_id: str,
+    request: UpdateCartRequest,
+    user=Depends(get_current_user)
+):
     try:
         return cart_service.update_item(
-            DEV_USER_ID,
+            user.id,
             dish_id,
             request.quantity
         )
@@ -43,8 +46,11 @@ def update_cart_item(dish_id: str, request: UpdateCartRequest):
 
 
 @router.delete("/items/{dish_id}")
-def remove_cart_item(dish_id: str):
+def remove_cart_item(
+    dish_id: str,
+    user=Depends(get_current_user)
+):
     try:
-        return cart_service.remove_item(DEV_USER_ID, dish_id)
+        return cart_service.remove_item(user.id, dish_id)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))

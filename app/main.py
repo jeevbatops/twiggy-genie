@@ -2,14 +2,27 @@
 from fastapi import FastAPI, HTTPException
 from app.api.cart import router as cart_router
 from app.services.data_loader import load_all_data
+from app.api.orders import router as orders_router
+from app.core.database import Base, engine
+from app.models.user import User
+from app.api.auth import router as auth_router
+from app.models import (
+    User,
+    CartRecord,
+    ConfirmationRecord,
+    OrderRecord,
+)
 
 app = FastAPI(
     title="Twiggy Commerce API",
     description="Backend API for the Twiggy Genie food ordering platform",
     version="1.0.0"
 )
+Base.metadata.create_all(bind=engine)
 
 app.include_router(cart_router)
+app.include_router(orders_router)
+app.include_router(auth_router)
 
 data = load_all_data()
 restaurants = data["restaurants"]
