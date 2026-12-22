@@ -22,6 +22,8 @@ def create_eval_user(db: Session, profile):
         city=profile.city,
         address=profile.address,
         default_budget=profile.budget,
+        latitude=profile.latitude,
+        longitude=profile.longitude,
     )
 
     db.add(user)

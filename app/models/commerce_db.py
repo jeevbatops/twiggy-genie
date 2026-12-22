@@ -31,6 +31,7 @@ class ConfirmationRecord(Base):
     created_at = Column(DateTime(timezone=True), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used = Column(Boolean, default=False, nullable=False)
+    high_value_approved = Column(Boolean, default=False, nullable=False)
 
 
 class OrderRecord(Base):

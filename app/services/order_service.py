@@ -6,8 +6,12 @@ from sqlalchemy import select
 
 from app.core.database import SessionLocal
 from app.models.commerce_db import ConfirmationRecord, OrderRecord
-
+from app.models.user import User
 from app.services.cart_service import cart_service
+from app.services.distance_service import (
+    calculate_distance_km,
+    calculate_delivery_eta,
+)
 from app.schemas.order import (
     OrderItemPreview,
     OrderPreviewResponse,
@@ -17,52 +21,121 @@ from app.schemas.order import (
 
 class OrderService:
     CONFIRMATION_EXPIRY_MINUTES = 10
+    HIGH_VALUE_THRESHOLD = 2000
 
-    def preview_order(self, user_id: str) -> OrderPreviewResponse:
-        cart = cart_service.get_cart(user_id)
+    def _get_profile(self, db, user_id):
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is None:
+            raise ValueError("User not found")
+        return user
 
+    def _validate_cart(self, cart, user):
         if not cart.items:
             raise ValueError("Cannot preview an empty cart")
 
         restaurant = cart_service.restaurants.get(cart.restaurant_id)
-
         if restaurant is None:
             raise ValueError("Restaurant not found")
 
         if not restaurant.is_open:
             raise ValueError("Restaurant is currently closed")
 
-        items = [
-            OrderItemPreview(
-                dish_id=item.dish_id,
-                dish_name=item.dish_name,
-                quantity=item.quantity,
-                unit_price=item.unit_price,
-                total_price=item.line_total,
+        canonical_items = []
+        for item in cart.items:
+            dish = cart_service.dishes.get(item.dish_id)
+            if dish is None:
+                raise ValueError(f"Dish {item.dish_id} no longer exists")
+
+            if dish.restaurant_id != cart.restaurant_id:
+                raise ValueError("Cart contains an invalid restaurant item")
+
+            diet = user.diet.lower()
+            veg_type = dish.veg_type.lower()
+
+            if diet in ("veg", "jain") and veg_type != "veg":
+                raise ValueError("Cart violates vegetarian preference")
+
+            if diet == "jain" and not dish.jain_friendly:
+                raise ValueError("Cart contains a non-Jain-friendly dish")
+
+            if diet == "eggetarian" and veg_type == "nonveg":
+                raise ValueError("Cart violates eggetarian preference")
+
+            blocked = {a.lower() for a in (user.allergens or [])}
+            allergens = {a.lower() for a in (dish.allergens or [])}
+            conflicts = blocked.intersection(allergens)
+
+            if conflicts:
+                raise ValueError(
+                    "Cart contains an allergen conflict: "
+                    + ", ".join(sorted(conflicts))
+                )
+
+            if item.quantity <= 0:
+                raise ValueError("Invalid cart quantity")
+
+            canonical_items.append((item, dish))
+
+        subtotal = sum(
+            dish.price * item.quantity
+            for item, dish in canonical_items
+        )
+
+        if subtotal > user.default_budget:
+            raise ValueError(
+                f"Order total ₹{subtotal} exceeds your "
+                f"budget of ₹{user.default_budget}"
             )
-            for item in cart.items
-        ]
 
-        estimated_delivery_minutes = max(
-            cart_service.dishes[item.dish_id].prep_minutes
-            for item in cart.items
-        )
+        return restaurant, canonical_items, subtotal
 
-        delivery_fee = 0.0
-        confirmation_id = str(uuid.uuid4())
-
-        preview = OrderPreviewResponse(
-            confirmation_id=confirmation_id,
-            items=items,
-            subtotal=cart.subtotal,
-            delivery_fee=delivery_fee,
-            total=cart.subtotal + delivery_fee,
-            estimated_delivery_minutes=estimated_delivery_minutes,
-        )
-
-        now = datetime.now(timezone.utc)
+    def preview_order(self, user_id: str) -> OrderPreviewResponse:
+        cart = cart_service.get_cart(user_id)
 
         with SessionLocal() as db:
+            user = self._get_profile(db, user_id)
+            restaurant, canonical_items, subtotal = (
+                self._validate_cart(cart, user)
+            )
+
+            items = [
+                OrderItemPreview(
+                    dish_id=dish.id,
+                    dish_name=dish.name,
+                    quantity=item.quantity,
+                    unit_price=dish.price,
+                    total_price=dish.price * item.quantity,
+                )
+                for item, dish in canonical_items
+            ]
+
+            prep_minutes = max(
+                dish.prep_minutes for _, dish in canonical_items
+            )
+
+            eta = prep_minutes
+            if user.latitude is not None and user.longitude is not None:
+                distance = calculate_distance_km(
+                    user.latitude,
+                    user.longitude,
+                    restaurant.lat,
+                    restaurant.lng,
+                )
+                eta = calculate_delivery_eta(prep_minutes, distance)
+
+            confirmation_id = str(uuid.uuid4())
+            delivery_fee = 0.0
+
+            preview = OrderPreviewResponse(
+                confirmation_id=confirmation_id,
+                items=items,
+                subtotal=subtotal,
+                delivery_fee=delivery_fee,
+                total=subtotal + delivery_fee,
+                estimated_delivery_minutes=eta,
+            )
+
+            now = datetime.now(timezone.utc)
             confirmation = ConfirmationRecord(
                 id=confirmation_id,
                 user_id=user_id,
@@ -72,6 +145,7 @@ class OrderService:
                     minutes=self.CONFIRMATION_EXPIRY_MINUTES
                 ),
                 used=False,
+                high_value_approved=False,
             )
 
             db.add(confirmation)
@@ -79,39 +153,25 @@ class OrderService:
 
         return preview
 
-    def validate_confirmation(
-        self,
-        user_id: str,
-        confirmation_id: str,
-    ) -> dict:
-
+    def validate_confirmation(self, user_id, confirmation_id):
         with SessionLocal() as db:
-            confirmation = db.get(
-                ConfirmationRecord,
-                confirmation_id,
-            )
+            confirmation = db.get(ConfirmationRecord, confirmation_id)
 
             if confirmation is None:
                 raise ValueError("Invalid confirmation ID")
 
             if confirmation.user_id != user_id:
-                raise ValueError(
-                    "Confirmation does not belong to this user"
-                )
+                raise ValueError("Confirmation does not belong to this user")
 
-            now = datetime.now(timezone.utc)
             expires_at = confirmation.expires_at
-
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
 
-            if now >= expires_at:
+            if datetime.now(timezone.utc) >= expires_at:
                 raise ValueError("Confirmation has expired")
 
             if confirmation.used:
-                raise ValueError(
-                    "Confirmation has already been used"
-                )
+                raise ValueError("Confirmation has already been used")
 
             return {
                 "user_id": confirmation.user_id,
@@ -121,14 +181,47 @@ class OrderService:
                 "created_at": confirmation.created_at,
                 "expires_at": expires_at,
                 "used": confirmation.used,
+                "high_value_approved": confirmation.high_value_approved,
             }
 
-    def place_order(
-        self,
-        user_id: str,
-        confirmation_id: str,
-    ) -> OrderResponse:
+    def approve_high_value(self, user_id, confirmation_id):
+        with SessionLocal() as db:
+            confirmation = db.execute(
+                select(ConfirmationRecord)
+                .where(ConfirmationRecord.id == confirmation_id)
+                .with_for_update()
+            ).scalar_one_or_none()
 
+            if confirmation is None or confirmation.user_id != user_id:
+                raise ValueError("Invalid confirmation ID")
+
+            expires_at = confirmation.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+            if datetime.now(timezone.utc) >= expires_at:
+                raise ValueError("Confirmation has expired")
+
+            if confirmation.used:
+                raise ValueError("Confirmation already used")
+
+            preview = OrderPreviewResponse.model_validate(
+                confirmation.preview
+            )
+
+            if preview.total <= self.HIGH_VALUE_THRESHOLD:
+                raise ValueError("Additional approval is not required")
+
+            confirmation.high_value_approved = True
+            db.commit()
+
+        return {
+            "approved": True,
+            "confirmation_id": confirmation_id,
+            "message": "High-value approval recorded",
+        }
+
+    def place_order(self, user_id, confirmation_id):
         with SessionLocal() as db:
             confirmation = db.execute(
                 select(ConfirmationRecord)
@@ -140,9 +233,7 @@ class OrderService:
                 raise ValueError("Invalid confirmation ID")
 
             if confirmation.user_id != user_id:
-                raise ValueError(
-                    "Confirmation does not belong to this user"
-                )
+                raise ValueError("Confirmation does not belong to this user")
 
             now = datetime.now(timezone.utc)
             expires_at = confirmation.expires_at
@@ -154,13 +245,21 @@ class OrderService:
                 raise ValueError("Confirmation has expired")
 
             if confirmation.used:
-                raise ValueError(
-                    "Confirmation has already been used"
-                )
+                raise ValueError("Confirmation already used")
 
             preview = OrderPreviewResponse.model_validate(
                 confirmation.preview
             )
+
+            user = self._get_profile(db, user_id)
+            cart = cart_service.get_cart(user_id)
+            self._validate_cart(cart, user)
+
+            if preview.total > self.HIGH_VALUE_THRESHOLD:
+                if not confirmation.high_value_approved:
+                    raise ValueError(
+                        "Additional explicit high-value approval required"
+                    )
 
             order_id = f"ORD-{uuid.uuid4().hex[:10].upper()}"
 
@@ -177,7 +276,7 @@ class OrderService:
                 status="PLACED",
             )
 
-            order_record = OrderRecord(
+            record = OrderRecord(
                 id=order_id,
                 user_id=user_id,
                 confirmation_id=confirmation_id,
@@ -196,18 +295,13 @@ class OrderService:
             )
 
             confirmation.used = True
-            db.add(order_record)
-
-            # Persist the order and consume confirmation atomically.
+            db.add(record)
             db.commit()
 
-        # Clear cart only after successful order creation.
-        cart_service.get_cart(user_id)
         cart_service.clear_cart(user_id)
-
         return order
 
-    def _to_order_response(self, record: OrderRecord) -> OrderResponse:
+    def _to_order_response(self, record):
         return OrderResponse(
             order_id=record.id,
             confirmation_id=record.confirmation_id,
@@ -224,12 +318,7 @@ class OrderService:
             status=record.status,
         )
 
-    def track_order(
-        self,
-        user_id: str,
-        order_id: str,
-    ) -> OrderResponse:
-
+    def track_order(self, user_id, order_id):
         with SessionLocal() as db:
             record = db.execute(
                 select(OrderRecord).where(
@@ -242,29 +331,19 @@ class OrderService:
                 raise ValueError("Order not found")
 
             statuses = [
-                "PLACED",
-                "ACCEPTED",
-                "PREPARING",
-                "OUT_FOR_DELIVERY",
-                "DELIVERED",
+                "PLACED", "ACCEPTED", "PREPARING",
+                "OUT_FOR_DELIVERY", "DELIVERED",
             ]
 
-            current_index = statuses.index(record.status)
-
-            if current_index < len(statuses) - 1:
-                record.status = statuses[current_index + 1]
+            index = statuses.index(record.status)
+            if index < len(statuses) - 1:
+                record.status = statuses[index + 1]
 
             db.commit()
             db.refresh(record)
-
             return self._to_order_response(record)
 
-    def cancel_order(
-        self,
-        user_id: str,
-        order_id: str,
-    ) -> OrderResponse:
-
+    def cancel_order(self, user_id, order_id):
         with SessionLocal() as db:
             record = db.execute(
                 select(OrderRecord).where(
@@ -277,15 +356,11 @@ class OrderService:
                 raise ValueError("Order not found")
 
             if record.status not in ["PLACED", "ACCEPTED"]:
-                raise ValueError(
-                    "Order cannot be cancelled at this stage"
-                )
+                raise ValueError("Order cannot be cancelled at this stage")
 
             record.status = "CANCELLED"
-
             db.commit()
             db.refresh(record)
-
             return self._to_order_response(record)
 
 

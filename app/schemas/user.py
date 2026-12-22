@@ -8,6 +8,8 @@ class EvalTokenRequest(BaseModel):
     city: str
     budget: int = Field(gt=0)
     address: str = "Not provided"
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class EvalTokenResponse(BaseModel):
