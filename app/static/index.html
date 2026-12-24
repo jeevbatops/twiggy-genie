@@ -1,0 +1,1288 @@
+
+<!--
+=============================================================================
+TWIGGY GENIE — CUSTOMER WEB APPLICATION
+=============================================================================
+Purpose:
+    Provides the customer-facing ordering interface for Twiggy Genie.
+
+Responsibilities:
+    - Create an authenticated demo customer profile.
+    - Stream assistant responses and display tool activity.
+    - Render the authoritative cart and order preview.
+    - Submit explicit order confirmation.
+
+Implementation notes:
+    The backend remains authoritative for authentication, dietary checks,
+    cart totals, preview validity, and order placement. This file only renders
+    the interface and coordinates HTTP/SSE requests.
+=============================================================================
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Twiggy Genie</title>
+
+<!-- PRESENTATION LAYER: responsive layout, panels, chat, cart and tool trace. -->
+<style>
+:root {
+    font-family: Inter, system-ui, Arial, sans-serif;
+    color: #202020;
+    background: #f7f7f5;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+}
+
+header {
+    background: #171717;
+    color: white;
+    padding: 17px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.brand {
+    font-size: 21px;
+    font-weight: 800;
+}
+
+.brand span {
+    color: #ffb347;
+}
+
+.status {
+    color: #bdbdbd;
+    font-size: 12px;
+}
+
+main {
+    max-width: 1200px;
+    margin: 24px auto;
+    padding: 0 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 18px;
+}
+
+.panel {
+    background: white;
+    border: 1px solid #e8e8e8;
+    border-radius: 14px;
+    padding: 18px;
+}
+
+h2 {
+    margin: 0 0 14px;
+    font-size: 17px;
+}
+
+label {
+    display: block;
+    font-size: 12px;
+    color: #666;
+    margin: 10px 0 5px;
+}
+
+input, select, button {
+    font: inherit;
+    border-radius: 8px;
+    padding: 10px;
+}
+
+input, select {
+    width: 100%;
+    border: 1px solid #ddd;
+    background: white;
+}
+
+button {
+    border: 0;
+    background: #171717;
+    color: white;
+    cursor: pointer;
+    font-weight: 650;
+}
+
+button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.primary {
+    background: #e66b22;
+}
+
+.secondary {
+    background: #eee;
+    color: #222;
+}
+
+.row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.row > * {
+    flex: 1;
+}
+
+#chat {
+    height: 460px;
+    overflow-y: auto;
+    padding: 12px 0;
+    border-top: 1px solid #eee;
+    border-bottom: 1px solid #eee;
+}
+
+.message {
+    max-width: 88%;
+    padding: 11px 13px;
+    border-radius: 12px;
+    margin: 9px 0;
+    white-space: pre-wrap;
+    line-height: 1.45;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.user {
+    margin-left: auto;
+    background: #fff0e5;
+}
+
+.assistant {
+    background: #f1f2f2;
+}
+
+#composer {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+#composer input {
+    flex: 1;
+}
+
+.small {
+    color: #777;
+    font-size: 12px;
+}
+
+.tool {
+    border-left: 3px solid #e68a42;
+    background: #faf7f3;
+    padding: 8px 10px;
+    margin: 7px 0;
+    font-size: 12px;
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+}
+
+.tool strong {
+    display: block;
+    margin-bottom: 3px;
+}
+
+.tool-result {
+    margin-top: 5px;
+    color: #555;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#trace {
+    max-height: 190px;
+    overflow-y: auto;
+}
+
+#cart {
+    font-size: 13px;
+}
+
+.cart-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+}
+
+#preview {
+    margin-top: 12px;
+    padding: 12px;
+    background: #fff7ed;
+    border-radius: 9px;
+    display: none;
+    font-size: 13px;
+}
+
+#confirm {
+    margin-top: 10px;
+    width: 100%;
+    display: none;
+}
+
+#setup {
+    max-width: 520px;
+    margin: 30px auto;
+}
+
+#workspace {
+    display: none;
+}
+
+#error {
+    color: #b42318;
+    font-size: 13px;
+    margin-top: 8px;
+}
+
+#streamStatus {
+    min-height: 16px;
+    margin-top: 7px;
+}
+
+@media(max-width: 760px) {
+    main {
+        grid-template-columns: 1fr;
+    }
+
+    #chat {
+        height: 380px;
+    }
+}
+</style>
+</head>
+
+<body>
+<!-- =====================================================================
+     APPLICATION SHELL
+     ===================================================================== -->
+
+<header>
+    <div class="brand">twiggy <span>GENIE</span></div>
+    <div class="status" id="status">Not connected</div>
+</header>
+
+
+<!-- CUSTOMER PROFILE -->
+
+<section class="panel" id="setup">
+
+    <h2>Start ordering with Genie</h2>
+
+    <p class="small">
+        Create a secure demo customer profile to begin.
+    </p>
+
+    <label>City</label>
+
+    <select id="city">
+        <option>Bengaluru</option>
+        <option>Mumbai</option>
+        <option>Delhi</option>
+        <option>Hyderabad</option>
+        <option>Chennai</option>
+        <option>Pune</option>
+    </select>
+
+    <label>Diet</label>
+
+    <select id="diet">
+        <option value="veg">Vegetarian</option>
+        <option value="jain">Jain</option>
+        <option value="eggetarian">Eggetarian</option>
+        <option value="nonveg">Non-vegetarian</option>
+    </select>
+
+    <label>Allergens (comma-separated)</label>
+
+    <input
+        id="allergens"
+        placeholder="e.g. peanuts, dairy"
+    >
+
+    <label>Budget (₹)</label>
+
+    <input
+        id="budget"
+        type="number"
+        min="1"
+        value="1000"
+    >
+
+    <button
+        class="primary"
+        id="connectButton"
+        style="width:100%;margin-top:16px"
+        onclick="connect()"
+    >
+        Create profile & start
+    </button>
+
+    <div id="error"></div>
+
+</section>
+
+
+<!-- MAIN WORKSPACE -->
+
+<main id="workspace">
+
+    <section class="panel">
+
+        <h2>Chat with Genie</h2>
+
+        <div id="chat">
+
+            <div class="message assistant">
+                Hi! I'm Genie. Tell me what you'd like to eat,
+                and I'll help you find it.
+            </div>
+
+        </div>
+
+        <div id="composer">
+
+            <input
+                id="message"
+                placeholder="Find me a vegetarian restaurant..."
+                onkeydown="
+                    if(event.key==='Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        sendMessage();
+                    }
+                "
+            >
+
+            <button
+                class="primary"
+                id="send"
+                onclick="sendMessage()"
+            >
+                Send
+            </button>
+
+        </div>
+
+        <div id="streamStatus" class="small"></div>
+
+        <p class="small">
+            Genie previews orders before requesting your approval.
+        </p>
+
+    </section>
+
+
+    <!-- =================================================================
+         CART, ORDER PREVIEW AND TOOL ACTIVITY
+         These panels display backend state and assistant execution traces.
+         ================================================================= -->
+
+    <aside>
+
+        <section class="panel">
+
+            <h2>Your cart</h2>
+
+            <div id="cart" class="small">
+                Your cart is empty.
+            </div>
+
+            <button
+                class="secondary"
+                style="width:100%;margin-top:12px"
+                onclick="refreshCart()"
+            >
+                Refresh cart
+            </button>
+
+            <div id="preview"></div>
+
+            <button
+                class="primary"
+                id="confirm"
+                onclick="confirmOrder()"
+            >
+                Confirm and place order
+            </button>
+
+        </section>
+
+
+        <section
+            class="panel"
+            style="margin-top:16px"
+        >
+
+            <h2>Tool activity</h2>
+
+            <div id="trace" class="small">
+                Tool calls will appear here.
+            </div>
+
+        </section>
+
+    </aside>
+
+</main>
+
+
+<!-- =====================================================================
+     CLIENT APPLICATION
+     State, API helpers, SSE handling, chat rendering and order controls.
+     ===================================================================== -->
+<script>
+
+// ---------------------------------------------------------
+// STATE
+// ---------------------------------------------------------
+// Keep authentication, conversation and in-flight request state in one place.
+
+let token = "";
+let history = [];
+
+let confirmationId = "";
+let pendingHighValue = false;
+
+let isSending = false;
+let isConfirming = false;
+
+let cartRequestVersion = 0;
+
+const $ = id => document.getElementById(id);
+
+
+// ---------------------------------------------------------
+// CHAT MESSAGES
+// ---------------------------------------------------------
+// Safely render user and assistant messages as text, never as injected HTML.
+
+function addMessage(role, text) {
+
+    const div = document.createElement("div");
+
+    div.className = "message " + role;
+    div.textContent = text;
+
+    $("chat").appendChild(div);
+
+    $("chat").scrollTop = $("chat").scrollHeight;
+
+    return div;
+}
+
+
+// ---------------------------------------------------------
+// STANDARD API REQUEST
+// ---------------------------------------------------------
+// Shared authenticated JSON helper for non-streaming endpoints.
+
+async function api(path, body) {
+
+    const response = await fetch(path, {
+
+        method: "POST",
+
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        },
+
+        body: JSON.stringify(body)
+
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+
+        const detail = data.detail;
+
+        throw new Error(
+            typeof detail === "string"
+                ? detail
+                : JSON.stringify(detail)
+        );
+    }
+
+    return data;
+}
+
+
+// ---------------------------------------------------------
+// CONNECT CUSTOMER
+// ---------------------------------------------------------
+// Creates the demo profile and stores the returned bearer token in memory.
+
+async function connect() {
+
+    $("error").textContent = "";
+
+    const budget = Number($("budget").value);
+
+    if (!Number.isFinite(budget) || budget <= 0) {
+
+        $("error").textContent = "Enter a valid budget.";
+
+        return;
+    }
+
+    $("connectButton").disabled = true;
+
+    try {
+
+        const response = await fetch("/api/eval/token", {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+
+                diet: $("diet").value,
+
+                allergens: $("allergens").value
+                    .split(",")
+                    .map(x => x.trim())
+                    .filter(Boolean),
+
+                city: $("city").value,
+
+                budget: budget
+
+            })
+
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+
+            throw new Error(
+                JSON.stringify(result.detail || result)
+            );
+        }
+
+        token = result.token;
+
+        $("setup").style.display = "none";
+
+        $("workspace").style.display = "grid";
+
+        $("status").textContent =
+            "Connected · " + $("city").value;
+
+        await refreshCart();
+
+        $("message").focus();
+
+    } catch (e) {
+
+        $("error").textContent = e.message;
+
+    } finally {
+
+        $("connectButton").disabled = false;
+    }
+}
+
+
+// ---------------------------------------------------------
+// SEND STREAMING MESSAGE
+// ---------------------------------------------------------
+// Reads server-sent events progressively and updates the chat and tool trace.
+
+async function sendMessage() {
+
+    const text = $("message").value.trim();
+
+    if (!text || !token || isSending) return;
+
+    isSending = true;
+
+    $("message").value = "";
+
+    $("send").disabled = true;
+
+    $("message").disabled = true;
+
+    confirmationId = "";
+    pendingHighValue = false;
+
+    $("preview").style.display = "none";
+    $("preview").replaceChildren();
+
+    $("confirm").style.display = "none";
+
+    addMessage("user", text);
+
+    // Keep only completed previous exchanges.
+    const previousHistory = history.slice(-12);
+
+    $("trace").textContent = "Waiting for Genie...";
+
+    $("streamStatus").textContent = "Connecting...";
+
+    // Create assistant message before receiving chunks.
+    const assistantMessage = document.createElement("div");
+
+    assistantMessage.className = "message assistant";
+
+    $("chat").appendChild(assistantMessage);
+
+    let reply = "";
+    let toolTrace = [];
+    let buffer = "";
+
+    let receivedDone = false;
+
+
+    // -----------------------------------------------------
+    // HANDLE INDIVIDUAL SSE EVENTS
+    // -----------------------------------------------------
+
+    function handleEvent(event) {
+
+        switch (event.type) {
+
+            case "delta": {
+
+                const chunk = event.text || "";
+
+                reply += chunk;
+
+                assistantMessage.textContent = reply;
+
+                $("streamStatus").textContent =
+                    "Genie is responding...";
+
+                $("chat").scrollTop =
+                    $("chat").scrollHeight;
+
+                break;
+            }
+
+
+            case "tool_start": {
+
+                toolTrace.push({
+
+                    tool: event.tool,
+
+                    arguments: event.arguments || {},
+
+                    status: "running"
+
+                });
+
+                $("streamStatus").textContent =
+                    "Genie is using " + event.tool + "...";
+
+                renderTrace(toolTrace);
+
+                break;
+            }
+
+
+            case "tool_result": {
+
+                const index = toolTrace.findIndex(
+
+                    item =>
+                        item.tool === event.tool &&
+                        item.status === "running"
+
+                );
+
+                const completed = {
+
+                    tool: event.tool,
+
+                    arguments: event.arguments || {},
+
+                    status: event.status,
+
+                    result: event.result
+
+                };
+
+                if (index >= 0) {
+
+                    toolTrace[index] = completed;
+
+                } else {
+
+                    toolTrace.push(completed);
+                }
+
+                renderTrace(toolTrace);
+
+                // Display the order preview and confirmation button.
+                if (
+                    event.tool === "preview_order" &&
+                    event.result &&
+                    event.result.confirmation_id
+                ) {
+                    showPreview(event.result);
+                }
+
+                break;
+            }
+
+
+            case "done": {
+
+                receivedDone = true;
+
+                reply = event.reply || reply;
+
+                assistantMessage.textContent =
+                    reply || "What else can I help with?";
+
+                toolTrace = event.tool_trace || toolTrace;
+
+                renderTrace(toolTrace);
+
+                $("streamStatus").textContent = "Response complete.";
+
+                break;
+            }
+
+
+            case "error": {
+
+                throw new Error(
+                    event.message || "Genie request failed."
+                );
+            }
+
+        }
+    }
+
+
+    // -----------------------------------------------------
+    // SSE PARSER
+    // -----------------------------------------------------
+
+    function processBuffer() {
+
+        const events = buffer.split(/\r?\n\r?\n/);
+
+        buffer = events.pop() || "";
+
+        for (const rawEvent of events) {
+
+            const lines = rawEvent.split(/\r?\n/);
+
+            const dataLines = lines
+                .filter(line => line.startsWith("data:"))
+                .map(line => line.slice(5).trimStart());
+
+            if (!dataLines.length) continue;
+
+            const jsonText = dataLines.join("\n");
+
+            if (!jsonText.trim()) continue;
+
+            const event = JSON.parse(jsonText);
+
+            handleEvent(event);
+        }
+    }
+
+
+    // -----------------------------------------------------
+    // FETCH STREAM
+    // -----------------------------------------------------
+
+    try {
+
+        const response = await fetch("/api/genie/chat", {
+
+            method: "POST",
+
+            headers: {
+
+                "Content-Type": "application/json",
+
+                "Authorization": "Bearer " + token,
+
+                "Accept": "text/event-stream"
+
+            },
+
+            body: JSON.stringify({
+
+                message: text,
+
+                history: previousHistory
+
+            })
+
+        });
+
+
+        if (!response.ok) {
+
+            let errorMessage = "Genie request failed.";
+
+            try {
+
+                const data = await response.json();
+
+                errorMessage =
+                    typeof data.detail === "string"
+                        ? data.detail
+                        : JSON.stringify(data.detail || data);
+
+            } catch {}
+
+            throw new Error(errorMessage);
+        }
+
+
+        if (!response.body) {
+
+            throw new Error(
+                "Streaming is not supported by this response."
+            );
+        }
+
+
+        const contentType =
+            response.headers.get("content-type") || "";
+
+        if (!contentType.includes("text/event-stream")) {
+
+            throw new Error(
+                "The server did not return an SSE stream."
+            );
+        }
+
+
+        $("streamStatus").textContent = "Genie is thinking...";
+
+        const reader = response.body.getReader();
+
+        const decoder = new TextDecoder();
+
+
+        while (true) {
+
+            const { value, done } = await reader.read();
+
+            if (done) break;
+
+            buffer += decoder.decode(
+                value,
+                { stream: true }
+            );
+
+            processBuffer();
+        }
+
+
+        // Flush any remaining decoder content.
+        buffer += decoder.decode();
+
+        processBuffer();
+
+
+        if (!receivedDone) {
+
+            throw new Error(
+                "The stream ended before Genie completed its response."
+            );
+        }
+
+
+        if (!reply) {
+
+            assistantMessage.textContent =
+                "I couldn't generate a response.";
+        }
+
+
+        // Store the completed exchange only once.
+        history.push(
+            {
+                role: "user",
+                content: text
+            },
+            {
+                role: "assistant",
+                content: reply
+            }
+        );
+
+        history = history.slice(-20);
+
+
+        // Refresh authoritative backend cart.
+        await refreshCart();
+
+
+    } catch (e) {
+
+        assistantMessage.textContent =
+            "Sorry, something went wrong: " + e.message;
+
+        $("trace").textContent = "Request failed.";
+
+        $("streamStatus").textContent = "Request failed.";
+
+        await refreshCart();
+
+    } finally {
+
+        isSending = false;
+
+        $("send").disabled = false;
+
+        $("message").disabled = false;
+
+        $("message").focus();
+    }
+}
+
+
+// ---------------------------------------------------------
+// TOOL ACTIVITY
+// ---------------------------------------------------------
+// Presents tool calls, arguments, outcomes and errors for transparency.
+
+function renderTrace(trace) {
+
+    $("trace").replaceChildren();
+
+    if (!trace.length) {
+
+        $("trace").textContent = "No tools were called.";
+
+        return;
+    }
+
+    trace.forEach(item => {
+
+        const div = document.createElement("div");
+
+        div.className = "tool";
+
+
+        const strong = document.createElement("strong");
+
+        strong.textContent =
+            (item.tool || "Unknown tool") +
+            " · " +
+            (item.status || "unknown");
+
+        div.appendChild(strong);
+
+
+        const args = document.createElement("div");
+
+        args.textContent =
+            "Arguments: " +
+            JSON.stringify(item.arguments || {});
+
+        div.appendChild(args);
+
+
+        if (item.result !== undefined) {
+
+            const result = document.createElement("div");
+
+            result.className = "tool-result";
+
+            let resultText;
+
+            try {
+
+                resultText = JSON.stringify(item.result);
+
+            } catch {
+
+                resultText = String(item.result);
+            }
+
+            result.textContent = "Result: " + resultText;
+
+            div.appendChild(result);
+        }
+
+
+        $("trace").appendChild(div);
+
+    });
+
+    $("trace").scrollTop = $("trace").scrollHeight;
+}
+
+
+// ---------------------------------------------------------
+// ORDER PREVIEW
+// ---------------------------------------------------------
+// Displays the server-generated preview and its short-lived confirmation ID.
+
+function showPreview(data) {
+
+    confirmationId = data.confirmation_id;
+
+    pendingHighValue = Number(data.total) > 2000;
+
+    const box = $("preview");
+
+    box.style.display = "block";
+
+    box.replaceChildren();
+
+
+    const heading = document.createElement("strong");
+
+    heading.textContent = "Order preview";
+
+    box.appendChild(heading);
+
+
+    (data.items || []).forEach(item => {
+
+        const line = document.createElement("div");
+
+        line.textContent =
+            `${item.quantity} × ${item.dish_name} — ₹${item.total_price}`;
+
+        box.appendChild(line);
+
+    });
+
+
+    const total = document.createElement("p");
+
+    total.textContent = "Total: ₹" + data.total;
+
+    box.appendChild(total);
+
+
+    const eta = document.createElement("p");
+
+    eta.textContent =
+        "Estimated delivery: " +
+        data.estimated_delivery_minutes +
+        " minutes";
+
+    box.appendChild(eta);
+
+
+    $("confirm").style.display = "block";
+
+    $("confirm").disabled = false;
+
+    $("confirm").textContent = pendingHighValue
+        ? "Review ₹2,000+ order and confirm"
+        : "Confirm and place order";
+}
+
+
+// ---------------------------------------------------------
+// CONFIRM ORDER
+// ---------------------------------------------------------
+// Places an order only after an explicit customer action.
+
+async function confirmOrder() {
+
+    if (!confirmationId || isConfirming) return;
+
+
+    if (pendingHighValue) {
+
+        const approved = window.confirm(
+
+            "This order exceeds ₹2,000. " +
+            "Do you explicitly approve this higher-value order?"
+
+        );
+
+        if (!approved) return;
+    }
+
+
+    isConfirming = true;
+
+    $("confirm").disabled = true;
+
+
+    try {
+
+        const result = await api(
+            "/api/genie/confirm",
+            {
+                confirmation_id: confirmationId,
+                high_value_approved: pendingHighValue
+            }
+        );
+
+
+        addMessage(
+            "assistant",
+
+            `Order placed successfully!\n` +
+            `Order ID: ${result.order_id}\n` +
+            `Status: ${result.status}\n` +
+            `Total: ₹${result.total}`
+        );
+
+
+        history.push({
+
+            role: "assistant",
+
+            content: "Order placed. Order ID: " + result.order_id
+
+        });
+
+        history = history.slice(-20);
+
+
+        confirmationId = "";
+
+        pendingHighValue = false;
+
+
+        $("preview").style.display = "none";
+
+        $("preview").replaceChildren();
+
+        $("confirm").style.display = "none";
+
+
+        await refreshCart();
+
+
+    } catch (e) {
+
+        addMessage(
+            "assistant",
+            "Order was not placed: " + e.message
+        );
+
+    } finally {
+
+        isConfirming = false;
+
+        $("confirm").disabled = false;
+    }
+}
+
+
+// ---------------------------------------------------------
+// REFRESH CART
+// ---------------------------------------------------------
+// Re-fetches the backend cart; request versioning prevents stale UI updates.
+
+async function refreshCart() {
+
+    if (!token) return;
+
+    const requestVersion = ++cartRequestVersion;
+
+
+    try {
+
+        const response = await fetch("/api/cart", {
+
+            headers: {
+
+                "Authorization": "Bearer " + token
+
+            }
+
+        });
+
+
+        if (!response.ok) {
+
+            throw new Error("Cart request failed.");
+        }
+
+
+        const result = await response.json();
+
+
+        // Ignore stale concurrent responses.
+        if (requestVersion !== cartRequestVersion) return;
+
+
+        $("cart").replaceChildren();
+
+
+        if (!result.items || !result.items.length) {
+
+            $("cart").textContent = "Your cart is empty.";
+
+            return;
+        }
+
+
+        result.items.forEach(item => {
+
+            const line = document.createElement("div");
+
+            line.className = "cart-item";
+
+
+            const name = document.createElement("span");
+
+            name.textContent =
+                `${item.quantity} × ${item.dish_name}`;
+
+
+            const price = document.createElement("strong");
+
+            price.textContent = "₹" + item.line_total;
+
+
+            line.append(name, price);
+
+            $("cart").appendChild(line);
+
+        });
+
+
+        const total = document.createElement("p");
+
+        const strong = document.createElement("strong");
+
+        strong.textContent = "Total: ₹" + result.total;
+
+        total.appendChild(strong);
+
+        $("cart").appendChild(total);
+
+
+    } catch (e) {
+
+        if (requestVersion === cartRequestVersion) {
+
+            $("cart").textContent = "Unable to load cart.";
+        }
+    }
+}
+
+</script>
+
+</body>
+</html>

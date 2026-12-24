@@ -9,3 +9,4 @@ pytest
 python-jose[cryptography]
 passlib[bcrypt]
 mcp
+google-genai

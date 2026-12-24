@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Depends
 from app.core.security import get_current_user
 from contextlib import asynccontextmanager
 from app.mcp.server import mcp
+from fastapi.responses import FileResponse
+from pathlib import Path
 from app.models import (
     User,
     CartRecord,
@@ -20,6 +22,7 @@ from app.services.distance_service import (
     calculate_distance_km,
     calculate_delivery_eta
 )
+from app.api.genie import router as genie_router
 
 mcp_app = mcp.streamable_http_app()
 
@@ -40,6 +43,7 @@ Base.metadata.create_all(bind=engine)
 app.include_router(cart_router)
 app.include_router(orders_router)
 app.include_router(auth_router)
+app.include_router(genie_router)
 
 data = load_all_data()
 restaurants = data["restaurants"]
@@ -222,5 +226,11 @@ def get_menu(
         "count": len(menu),
         "menu": menu
     }
+
+@app.get("/genie")
+def genie_interface():
+    return FileResponse(
+        Path(__file__).parent / "static" / "index.html"
+    )
 
 app.mount("/", mcp_app)

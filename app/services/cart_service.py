@@ -12,14 +12,30 @@ class CartService:
         data = load_all_data()
 
         self.dishes = {
-            dish.id: dish
-            for dish in data["dishes"]
+            dish.id: dish for dish in data["dishes"]
         }
 
         self.restaurants = {
             restaurant.id: restaurant
             for restaurant in data["restaurants"]
         }
+
+    # -------------------------------------------------
+    # HELPERS
+    # -------------------------------------------------
+
+    @staticmethod
+    def normalize_allergen(value: str) -> str:
+        value = str(value).strip().lower()
+
+        aliases = {
+            "peanuts": "peanut",
+            "eggs": "egg",
+            "dairies": "dairy",
+            "tree nuts": "tree_nut",
+        }
+
+        return aliases.get(value, value)
 
     def _get_user(self, db, user_id):
         user = db.query(User).filter(
@@ -34,7 +50,7 @@ class CartService:
     def _get_or_create_cart(self, db, user_id):
         record = db.query(CartRecord).filter(
             CartRecord.user_id == user_id
-        ).first()
+        ).with_for_update().first()
 
         if record is None:
             record = CartRecord(
@@ -42,7 +58,7 @@ class CartService:
                 restaurant_id=None,
                 items=[],
                 subtotal=0,
-                total=0
+                total=0,
             )
 
             db.add(record)
@@ -51,44 +67,42 @@ class CartService:
 
         return record
 
+    # -------------------------------------------------
+    # VALIDATION
+    # -------------------------------------------------
+
     def _validate_dish_for_user(self, dish, user):
 
         diet = (user.diet or "").lower()
         veg_type = (dish.veg_type or "").lower()
 
-        # Vegetarian restriction
-        if diet == "veg" and veg_type != "veg":
+        if diet in ("veg", "jain") and veg_type != "veg":
             raise ValueError(
                 "Dish violates your vegetarian preference"
             )
 
-        # Jain restriction
         if diet == "jain":
-            if veg_type != "veg" or not dish.jain_friendly:
+            if not dish.jain_friendly:
                 raise ValueError(
                     "Dish is not suitable for a Jain diet"
                 )
 
-        # Eggetarian restriction
         if diet == "eggetarian" and veg_type == "nonveg":
             raise ValueError(
                 "Dish violates your eggetarian preference"
             )
 
-        # Allergen restriction
-        restricted_allergens = {
-            str(a).strip().lower()
+        restricted = {
+            self.normalize_allergen(a)
             for a in (user.allergens or [])
         }
 
         dish_allergens = {
-            str(a).strip().lower()
+            self.normalize_allergen(a)
             for a in (dish.allergens or [])
         }
 
-        conflicts = restricted_allergens.intersection(
-            dish_allergens
-        )
+        conflicts = restricted.intersection(dish_allergens)
 
         if conflicts:
             raise ValueError(
@@ -97,21 +111,19 @@ class CartService:
             )
 
     def _validate_restaurant(self, dish):
-        restaurant = self.restaurants.get(
-            dish.restaurant_id
-        )
+
+        restaurant = self.restaurants.get(dish.restaurant_id)
 
         if restaurant is None:
             raise ValueError("Restaurant not found")
 
         if not restaurant.is_open:
-            raise ValueError(
-                "Restaurant is currently closed"
-            )
+            raise ValueError("Restaurant is currently closed")
 
     def _validate_cart(self, cart, user):
 
         for item in cart.items:
+
             dish = self.dishes.get(item.dish_id)
 
             if dish is None:
@@ -119,8 +131,16 @@ class CartService:
                     f"Dish not found: {item.dish_id}"
                 )
 
+            if dish.restaurant_id != cart.restaurant_id:
+                raise ValueError(
+                    "Cart contains an invalid restaurant item"
+                )
+
             self._validate_dish_for_user(dish, user)
             self._validate_restaurant(dish)
+
+            if item.quantity <= 0:
+                raise ValueError("Invalid cart quantity")
 
     def _validate_budget(self, cart, user):
 
@@ -130,10 +150,14 @@ class CartService:
                 f"your budget of ₹{user.default_budget}"
             )
 
+    # -------------------------------------------------
+    # CART SERIALIZATION AND TOTALS
+    # -------------------------------------------------
+
     def _calculate_totals(self, cart):
 
         cart.subtotal = sum(
-            item.line_total
+            item.unit_price * item.quantity
             for item in cart.items
         )
 
@@ -148,7 +172,7 @@ class CartService:
                 for item in (record.items or [])
             ],
             subtotal=record.subtotal,
-            total=record.total
+            total=record.total,
         )
 
     def _save_cart(self, db, record, cart):
@@ -166,16 +190,25 @@ class CartService:
         db.commit()
         db.refresh(record)
 
+    # -------------------------------------------------
+    # READ CART
+    # -------------------------------------------------
+
     def get_cart(self, user_id):
 
         with SessionLocal() as db:
+
             record = self._get_or_create_cart(
                 db, user_id
             )
 
             return self._to_cart(record)
 
-    def add_item(self, user_id, dish_id, quantity):
+    # -------------------------------------------------
+    # ADD ITEM
+    # -------------------------------------------------
+
+    def add_item(self, user_id, dish_id, quantity=1):
 
         if quantity <= 0:
             raise ValueError(
@@ -193,7 +226,6 @@ class CartService:
 
             user = self._get_user(db, user_id)
 
-            # Validate before modifying the cart
             self._validate_dish_for_user(dish, user)
 
             record = self._get_or_create_cart(
@@ -214,11 +246,10 @@ class CartService:
 
             existing_item = next(
                 (
-                    item
-                    for item in cart.items
+                    item for item in cart.items
                     if item.dish_id == dish_id
                 ),
-                None
+                None,
             )
 
             if existing_item:
@@ -239,19 +270,21 @@ class CartService:
                         dish_name=dish.name,
                         unit_price=dish.price,
                         quantity=quantity,
-                        line_total=dish.price * quantity
+                        line_total=dish.price * quantity,
                     )
                 )
 
             self._calculate_totals(cart)
-
-            # Enforce all cart-level constraints
             self._validate_cart(cart, user)
             self._validate_budget(cart, user)
 
             self._save_cart(db, record, cart)
 
             return cart
+
+    # -------------------------------------------------
+    # SET ITEM QUANTITY
+    # -------------------------------------------------
 
     def update_item(self, user_id, dish_id, quantity):
 
@@ -272,11 +305,10 @@ class CartService:
 
             item = next(
                 (
-                    item
-                    for item in cart.items
+                    item for item in cart.items
                     if item.dish_id == dish_id
                 ),
-                None
+                None,
             )
 
             if item is None:
@@ -291,13 +323,16 @@ class CartService:
             )
 
             self._calculate_totals(cart)
-
             self._validate_cart(cart, user)
             self._validate_budget(cart, user)
 
             self._save_cart(db, record, cart)
 
             return cart
+
+    # -------------------------------------------------
+    # REMOVE ITEM
+    # -------------------------------------------------
 
     def remove_item(self, user_id, dish_id):
 
@@ -311,11 +346,10 @@ class CartService:
 
             item = next(
                 (
-                    item
-                    for item in cart.items
+                    item for item in cart.items
                     if item.dish_id == dish_id
                 ),
-                None
+                None,
             )
 
             if item is None:
@@ -333,6 +367,10 @@ class CartService:
             self._save_cart(db, record, cart)
 
             return cart
+
+    # -------------------------------------------------
+    # CLEAR CART
+    # -------------------------------------------------
 
     def clear_cart(self, user_id):
 
