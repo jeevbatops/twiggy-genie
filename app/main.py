@@ -67,10 +67,9 @@ intents = data["intents"]
 
 @app.get("/")
 def root():
-    return {
-        "message": "Welcome to Twiggy Commerce API",
-        "status": "running"
-    }
+    return FileResponse(
+        Path(__file__).parent / "static" / "index.html"
+    )
 
 
 @app.get("/health")
