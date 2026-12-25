@@ -118,6 +118,9 @@ def confirm_order(
         preview = confirmation["preview"]
 
         # Orders above ₹2,000 require a separate explicit approval.
+        # The browser sends this flag only after the customer accepts the
+        # dedicated high-value confirmation prompt. Persist that approval
+        # before attempting placement; the order service enforces it again.
         if preview.total > HIGH_VALUE_THRESHOLD:
             if not request.high_value_approved:
                 raise HTTPException(
@@ -130,6 +133,11 @@ def confirm_order(
                         ),
                     },
                 )
+
+            order_service.approve_high_value(
+                user.id,
+                request.confirmation_id,
+            )
 
         # The confirmation ID is validated again inside place_order.
         # The service consumes it atomically to prevent reuse.
