@@ -179,17 +179,30 @@ def get_preference_memory(access_token: str, limit: int = 10) -> dict:
 
     # Historical orders can predate a customer's current dietary profile.
     # Filter remembered dishes before exposing them to the language model.
-    allowed_dish_names = set()
-    allowed_restaurant_names = set()
+    # The memory service aggregates by dish name. If any seeded variant
+    # with that name is restricted, suppress the name entirely rather than
+    # risk surfacing a restricted historical variant.
+    dish_name_is_safe = {}
     for dish in dishes:
         try:
             check_dish_constraints(dish, user)
+            is_safe = True
         except ValueError:
-            continue
-        allowed_dish_names.add(dish.name)
-        restaurant = restaurant_map.get(dish.restaurant_id)
-        if restaurant:
-            allowed_restaurant_names.add(restaurant.name)
+            is_safe = False
+        dish_name_is_safe[dish.name] = (
+            dish_name_is_safe.get(dish.name, True) and is_safe
+        )
+
+    allowed_dish_names = {
+        name for name, is_safe in dish_name_is_safe.items() if is_safe
+    }
+    allowed_restaurant_names = {
+        restaurant.name
+        for dish in dishes
+        if dish.name in allowed_dish_names
+        for restaurant in [restaurant_map.get(dish.restaurant_id)]
+        if restaurant is not None
+    }
 
     memory["frequent_dishes"] = [
         item for item in memory.get("frequent_dishes", [])
