@@ -171,6 +171,14 @@ def get_user(access_token: str) -> dict:
         }
 
 
+
+def get_preference_memory(access_token: str, limit: int = 10) -> dict:
+    """Return recent ordering preferences for the authenticated customer."""
+    user = get_user(access_token)
+    return order_service.get_preference_memory(user["id"], limit=limit)
+
+
+
 def get_authenticated_token() -> str:
     """Return the verified bearer token for the current MCP request."""
 
@@ -1044,3 +1052,12 @@ def mcp_get_coupon_progress() -> dict:
     return get_coupon_progress(
         get_authenticated_token()
     )
+
+# =====================================================
+# CUSTOMER PREFERENCE MEMORY
+# =====================================================
+
+@mcp.tool(name="get_preference_memory")
+def mcp_get_preference_memory(limit: int = 10) -> dict:
+    """Retrieve the customer's frequent dishes, restaurants and recent orders."""
+    return get_preference_memory(get_authenticated_token(), limit)
