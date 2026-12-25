@@ -35,6 +35,8 @@ mcp_app = mcp.streamable_http_app(
             "127.0.0.1",
             "127.0.0.1:*",
             "testserver",
+            "twiggy-genie-ojym.onrender.com",
+            "twiggy-genie-ojym.onrender.com:*",
         ],
         validate_host=True,
     )

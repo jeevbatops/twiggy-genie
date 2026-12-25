@@ -1,4 +1,5 @@
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -158,3 +159,63 @@ def confirm_order(
             status_code=500,
             detail="Unable to place the order. Please try again.",
         )
+
+ 
+# ---------------------------------------------------------
+# G3 — LIVE ORDER STATUS STREAM / DETERMINISTIC SIMULATOR
+# ---------------------------------------------------------
+
+@router.get("/orders/{order_id}/stream")
+async def stream_order_status(
+    order_id: str,
+    user=Depends(get_current_user),
+):
+    """Stream a seeded order through its deterministic delivery lifecycle."""
+    try:
+        current = order_service.get_order_status(user.id, order_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
+    async def event_stream():
+        nonlocal current
+        yield (
+            "data: "
+            + json.dumps({
+                "type": "order_status",
+                "order": current.model_dump(mode="json"),
+            }, default=str)
+            + "\n\n"
+        )
+
+        # Use the seeded status simulator; no external API or worker required.
+        for _ in range(4):
+            if current.status in ("DELIVERED", "CANCELLED"):
+                break
+            await asyncio.sleep(2)
+            try:
+                current = order_service.track_order(user.id, order_id)
+            except ValueError as error:
+                yield (
+                    "data: "
+                    + json.dumps({"type": "error", "message": str(error)})
+                    + "\n\n"
+                )
+                break
+            yield (
+                "data: "
+                + json.dumps({
+                    "type": "order_status",
+                    "order": current.model_dump(mode="json"),
+                }, default=str)
+                + "\n\n"
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
