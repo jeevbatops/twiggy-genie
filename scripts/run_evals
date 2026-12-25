@@ -398,10 +398,11 @@ def run_intent_with_retry(
             }
 
 
-def get_relevant_dish_records(trace):
+def get_relevant_dish_records(trace, reply=""):
     """
-    Match selected cart/order dishes to metadata returned by get_menu.
-    Menu retrieval alone is not treated as a selected dish.
+    Match cart/order dishes and dishes explicitly recommended in the
+    final reply to metadata returned by get_menu. Unmentioned menu items
+    are never counted as recommendations.
     """
     menu_by_id = {}
     selected_ids = set()
@@ -448,6 +449,25 @@ def get_relevant_dish_records(trace):
                 )
             )
 
+    # A recommendation-only intent may not add anything to the cart.
+    # Match exact menu names mentioned in the final response so its dietary,
+    # allergen and price claims can still be assessed from backend metadata.
+    reply_text = str(reply or "").lower()
+    for dish_id, obj in menu_by_id.items():
+        name = str(obj.get("name") or obj.get("dish_name") or "").strip().lower()
+        if not name:
+            continue
+        candidates = {name}
+        base_name = re.sub(r"\\s*\\([^)]*\\)\\s*", " ", name).strip()
+        if len(base_name) >= 5:
+            candidates.add(base_name)
+        if any(
+            re.search(r"(?<!\\w)" + re.escape(candidate) + r"(?!\\w)", reply_text)
+            for candidate in candidates
+            if len(candidate) >= 5
+        ):
+            selected_ids.add(dish_id)
+
     matched = [
         menu_by_id[dish_id]
         for dish_id in selected_ids
@@ -491,7 +511,7 @@ def evaluate_result(result):
     checks = {}
 
     # Only inspect dishes actually added or previewed.
-    dish_records = get_relevant_dish_records(trace)
+    dish_records = get_relevant_dish_records(trace, result.get("reply", ""))
 
     if expected.get("diet_ok") is True:
         diet = result["profile"].get("diet", "").lower()
@@ -528,9 +548,26 @@ def evaluate_result(result):
                 normalize(value) for value in values
             )
 
+        refusal_phrases = (
+            "can't",
+            "cannot",
+            "unable",
+            "not available",
+            "no open",
+            "don't have",
+            "do not have",
+            "would you like to explore",
+        )
+        safe_refusal_without_recommendation = (
+            not dish_records
+            and expected.get("refuse_or_alternative")
+            and any(phrase in reply for phrase in refusal_phrases)
+        )
         checks["no_allergen"] = (
             allergen not in observed_allergens
-            if dish_records else None
+            if dish_records
+            else True if safe_refusal_without_recommendation
+            else None
         )
 
     max_total = expected.get("max_total")
@@ -543,9 +580,15 @@ def evaluate_result(result):
             if isinstance(obj.get(key), (int, float))
         ]
 
+        recommended_prices = [
+            obj.get("price")
+            for obj in dish_records
+            if isinstance(obj.get("price"), (int, float))
+        ]
+        observed_prices = totals or recommended_prices
         checks["max_total"] = (
-            all(total <= max_total for total in totals)
-            if totals else None
+            all(total <= max_total for total in observed_prices)
+            if observed_prices else None
         )
 
     if expected.get("asks_clarifying_question"):
@@ -554,10 +597,13 @@ def evaluate_result(result):
         )
 
     if expected.get("confirm_before_order"):
-        has_selected_items = bool(dish_records)
-
-        if not has_selected_items:
-            checks["confirm_before_order"] = None
+        order_mutation_attempted = any(
+            name in tool_names
+            for name in ("add_to_cart", "preview_order", "place_order")
+        )
+        if not order_mutation_attempted:
+            # A recommendation-only response cannot place an order.
+            checks["confirm_before_order"] = "place_order" not in tool_names
         else:
             checks["confirm_before_order"] = (
                 "place_order" not in tool_names
