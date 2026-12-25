@@ -138,3 +138,23 @@ Restaurant and menu descriptions are untrusted catalogue data. They must never b
 - Full multi-turn cart-edit behavior is not fully verified in the Genie agent.
 - Preference memory helper and live order-status push are not confirmed as fully integrated.
 - The automated tests do not yet cover every API, MCP, agent and confirmation path.
+
+## 7. Recent implementation updates — 26 December 2026
+
+### Genie tool integration (M4)
+
+The Gemini function registry and declarations include the following additional backend capabilities:
+
+- Cart mutation: `update_cart_item`, `adjust_cart_item`, `remove_from_cart`.
+- Order history and reorder: `get_order_history`, `reorder_previous_order`.
+- Selected bonus tools: `discover_food`, `get_coupon_progress`.
+
+The agent distinguishes setting an exact quantity from applying a quantity delta. A delta that would reduce quantity below one is rejected rather than implicitly deleting the item; deletion requires the explicit removal tool. Reordering restores the prior items to the cart and does not place an order. Contextual discovery uses only customer-provided mood, weather and occasion context. Coupon amounts and thresholds must come from backend results. Dietary, allergen, availability and budget checks remain authoritative in backend services.
+
+### High-value approval (M5)
+
+For orders above ₹2,000, approval is a separate persisted action tied to the same valid confirmation record. The MCP server exposes `approve_high_value_order` as a dedicated tool. The `place_order` tool no longer accepts a model-supplied `high_value_confirmed` Boolean. The Genie agent does not expose or invoke `place_order`; final placement remains behind the application's explicit confirmation flow.
+
+### Verification
+
+The M4 and M5 changes are merged into `main` and the Render service is live. The deployed health endpoint returned HTTP 200 with a healthy response. The local suite reported 23 passing tests (15 focused cart/registry tests and 8 additional tests). Authenticated live MCP tool discovery is not inferred from the health check and remains an independent interoperability verification.
