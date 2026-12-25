@@ -458,7 +458,7 @@ def get_relevant_dish_records(trace, reply=""):
         if not name:
             continue
         candidates = {name}
-        base_name = re.sub(r"\s*\\([^)]*\\)\\s*", " ", name).strip()
+        base_name = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip()
         if len(base_name) >= 5:
             candidates.add(base_name)
         if any(
