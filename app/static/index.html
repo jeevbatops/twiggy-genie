@@ -1,23 +1,3 @@
-
-<!--
-=============================================================================
-TWIGGY GENIE — CUSTOMER WEB APPLICATION
-=============================================================================
-Purpose:
-    Provides the customer-facing ordering interface for Twiggy Genie.
-
-Responsibilities:
-    - Create an authenticated demo customer profile.
-    - Stream assistant responses and display tool activity.
-    - Render the authoritative cart and order preview.
-    - Submit explicit order confirmation.
-
-Implementation notes:
-    The backend remains authoritative for authentication, dietary checks,
-    cart totals, preview validity, and order placement. This file only renders
-    the interface and coordinates HTTP/SSE requests.
-=============================================================================
--->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -25,7 +5,6 @@ Implementation notes:
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Twiggy Genie</title>
 
-<!-- PRESENTATION LAYER: responsive layout, panels, chat, cart and tool trace. -->
 <style>
 :root {
     font-family: Inter, system-ui, Arial, sans-serif;
@@ -33,13 +12,9 @@ Implementation notes:
     background: #f7f7f5;
 }
 
-* {
-    box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
-body {
-    margin: 0;
-}
+body { margin: 0; }
 
 header {
     background: #171717;
@@ -55,9 +30,7 @@ header {
     font-weight: 800;
 }
 
-.brand span {
-    color: #ffb347;
-}
+.brand span { color: #ffb347; }
 
 .status {
     color: #bdbdbd;
@@ -65,11 +38,11 @@ header {
 }
 
 main {
-    max-width: 1200px;
+    max-width: 1250px;
     margin: 24px auto;
     padding: 0 16px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 310px;
+    grid-template-columns: minmax(0, 1fr) 340px;
     gap: 18px;
 }
 
@@ -78,11 +51,17 @@ main {
     border: 1px solid #e8e8e8;
     border-radius: 14px;
     padding: 18px;
+    margin-bottom: 16px;
 }
 
 h2 {
     margin: 0 0 14px;
     font-size: 17px;
+}
+
+h3 {
+    font-size: 14px;
+    margin: 15px 0 8px;
 }
 
 label {
@@ -117,13 +96,21 @@ button:disabled {
     cursor: not-allowed;
 }
 
-.primary {
-    background: #e66b22;
-}
+.primary { background: #e66b22; }
 
 .secondary {
     background: #eee;
     color: #222;
+}
+
+.danger {
+    background: #fce8e6;
+    color: #a32116;
+}
+
+.small {
+    color: #777;
+    font-size: 12px;
 }
 
 .row {
@@ -132,12 +119,17 @@ button:disabled {
     align-items: center;
 }
 
-.row > * {
-    flex: 1;
+.row > * { flex: 1; }
+
+#setup {
+    max-width: 520px;
+    margin: 30px auto;
 }
 
+#workspace { display: none; }
+
 #chat {
-    height: 460px;
+    height: 440px;
     overflow-y: auto;
     padding: 12px 0;
     border-top: 1px solid #eee;
@@ -145,7 +137,7 @@ button:disabled {
 }
 
 .message {
-    max-width: 88%;
+    max-width: 90%;
     padding: 11px 13px;
     border-radius: 12px;
     margin: 9px 0;
@@ -160,9 +152,7 @@ button:disabled {
     background: #fff0e5;
 }
 
-.assistant {
-    background: #f1f2f2;
-}
+.assistant { background: #f1f2f2; }
 
 #composer {
     display: flex;
@@ -170,13 +160,16 @@ button:disabled {
     margin-top: 12px;
 }
 
-#composer input {
-    flex: 1;
+#composer input { flex: 1; }
+
+#streamStatus {
+    min-height: 16px;
+    margin-top: 7px;
 }
 
-.small {
-    color: #777;
-    font-size: 12px;
+#trace {
+    max-height: 190px;
+    overflow-y: auto;
 }
 
 .tool {
@@ -198,24 +191,28 @@ button:disabled {
     margin-top: 5px;
     color: #555;
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-#trace {
-    max-height: 190px;
-    overflow-y: auto;
-}
-
-#cart {
-    font-size: 13px;
 }
 
 .cart-item {
+    padding: 10px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.cart-item-top {
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 0;
-    border-bottom: 1px solid #eee;
+}
+
+.cart-actions {
+    display: flex;
+    gap: 5px;
+    margin-top: 7px;
+}
+
+.cart-actions button {
+    padding: 6px 10px;
+    font-size: 12px;
 }
 
 #preview {
@@ -233,13 +230,25 @@ button:disabled {
     display: none;
 }
 
-#setup {
-    max-width: 520px;
-    margin: 30px auto;
+#couponOffers {
+    font-size: 12px;
 }
 
-#workspace {
-    display: none;
+.offer {
+    padding: 10px;
+    margin: 8px 0;
+    border: 1px solid #eee;
+    border-radius: 8px;
+}
+
+.offer button {
+    margin-top: 8px;
+    width: 100%;
+}
+
+#quickActions button {
+    margin: 3px;
+    font-size: 12px;
 }
 
 #error {
@@ -248,27 +257,14 @@ button:disabled {
     margin-top: 8px;
 }
 
-#streamStatus {
-    min-height: 16px;
-    margin-top: 7px;
-}
-
 @media(max-width: 760px) {
-    main {
-        grid-template-columns: 1fr;
-    }
-
-    #chat {
-        height: 380px;
-    }
+    main { grid-template-columns: 1fr; }
+    #chat { height: 380px; }
 }
 </style>
 </head>
 
 <body>
-<!-- =====================================================================
-     APPLICATION SHELL
-     ===================================================================== -->
 
 <header>
     <div class="brand">twiggy <span>GENIE</span></div>
@@ -276,7 +272,7 @@ button:disabled {
 </header>
 
 
-<!-- CUSTOMER PROFILE -->
+<!-- PROFILE SETUP -->
 
 <section class="panel" id="setup">
 
@@ -308,19 +304,11 @@ button:disabled {
 
     <label>Allergens (comma-separated)</label>
 
-    <input
-        id="allergens"
-        placeholder="e.g. peanuts, dairy"
-    >
+    <input id="allergens" placeholder="e.g. peanuts, dairy">
 
     <label>Budget (₹)</label>
 
-    <input
-        id="budget"
-        type="number"
-        min="1"
-        value="1000"
-    >
+    <input id="budget" type="number" min="1" value="1000">
 
     <button
         class="primary"
@@ -336,7 +324,7 @@ button:disabled {
 </section>
 
 
-<!-- MAIN WORKSPACE -->
+<!-- WORKSPACE -->
 
 <main id="workspace">
 
@@ -345,19 +333,18 @@ button:disabled {
         <h2>Chat with Genie</h2>
 
         <div id="chat">
-
             <div class="message assistant">
-                Hi! I'm Genie. Tell me what you'd like to eat,
-                and I'll help you find it.
+                Hi! I'm Genie. Tell me what you'd like to eat.
+                I can also help you manage your cart, reorder meals,
+                discover food and find savings.
             </div>
-
         </div>
 
         <div id="composer">
 
             <input
                 id="message"
-                placeholder="Find me a vegetarian restaurant..."
+                placeholder="What would you like to eat?"
                 onkeydown="
                     if(event.key==='Enter' && !event.shiftKey) {
                         event.preventDefault();
@@ -378,19 +365,44 @@ button:disabled {
 
         <div id="streamStatus" class="small"></div>
 
+        <h3>Quick actions</h3>
+
+        <div id="quickActions">
+            <button class="secondary" onclick="quickPrompt('Show my cart')">
+                My cart
+            </button>
+
+            <button class="secondary" onclick="quickPrompt('Show my previous orders')">
+                Order history
+            </button>
+
+            <button class="secondary" onclick="quickPrompt('I want to reorder my last order')">
+                Reorder
+            </button>
+
+            <button class="secondary" onclick="quickPrompt('Suggest food based on my mood')">
+                Discover food
+            </button>
+
+            <button class="secondary" onclick="quickPrompt('Show my coupon progress and savings')">
+                Offers
+            </button>
+
+            <button class="secondary" onclick="quickPrompt('Help me check out my current cart')">
+                Checkout
+            </button>
+        </div>
+
         <p class="small">
-            Genie previews orders before requesting your approval.
+            Orders are previewed before explicit confirmation.
         </p>
 
     </section>
 
 
-    <!-- =================================================================
-         CART, ORDER PREVIEW AND TOOL ACTIVITY
-         These panels display backend state and assistant execution traces.
-         ================================================================= -->
-
     <aside>
+
+        <!-- CART -->
 
         <section class="panel">
 
@@ -408,23 +420,63 @@ button:disabled {
                 Refresh cart
             </button>
 
-            <div id="preview"></div>
-
             <button
                 class="primary"
-                id="confirm"
-                onclick="confirmOrder()"
+                style="width:100%;margin-top:8px"
+                onclick="quickPrompt('Please preview my current cart for checkout')"
             >
-                Confirm and place order
+                Proceed to checkout
             </button>
 
         </section>
 
 
-        <section
-            class="panel"
-            style="margin-top:16px"
-        >
+        <!-- B3 COUPONS -->
+
+        <section class="panel">
+
+            <h2>Smart savings</h2>
+
+            <p class="small">
+                Find offers and see how close your cart is to a coupon.
+            </p>
+
+            <button
+                class="primary"
+                style="width:100%"
+                onclick="loadCouponProgress()"
+            >
+                Check available offers
+            </button>
+
+            <div id="couponOffers"></div>
+
+            <label>Apply coupon code</label>
+
+            <div class="row">
+                <input
+                    id="couponCode"
+                    placeholder="Enter coupon code"
+                >
+
+                <button
+                    class="primary"
+                    onclick="applyCoupon()"
+                >
+                    Apply
+                </button>
+            </div>
+
+            <p class="small">
+                Coupons are validated by the backend during order preview.
+            </p>
+
+        </section>
+
+
+        <!-- TOOL ACTIVITY -->
+
+        <section class="panel">
 
             <h2>Tool activity</h2>
 
@@ -439,16 +491,11 @@ button:disabled {
 </main>
 
 
-<!-- =====================================================================
-     CLIENT APPLICATION
-     State, API helpers, SSE handling, chat rendering and order controls.
-     ===================================================================== -->
 <script>
 
-// ---------------------------------------------------------
-// STATE
-// ---------------------------------------------------------
-// Keep authentication, conversation and in-flight request state in one place.
+// =====================================================
+// APPLICATION STATE
+// =====================================================
 
 let token = "";
 let history = [];
@@ -460,14 +507,14 @@ let isSending = false;
 let isConfirming = false;
 
 let cartRequestVersion = 0;
+let activeTrackingOrder = null;
 
 const $ = id => document.getElementById(id);
 
 
-// ---------------------------------------------------------
-// CHAT MESSAGES
-// ---------------------------------------------------------
-// Safely render user and assistant messages as text, never as injected HTML.
+// =====================================================
+// CHAT RENDERING
+// =====================================================
 
 function addMessage(role, text) {
 
@@ -484,10 +531,17 @@ function addMessage(role, text) {
 }
 
 
-// ---------------------------------------------------------
-// STANDARD API REQUEST
-// ---------------------------------------------------------
-// Shared authenticated JSON helper for non-streaming endpoints.
+function quickPrompt(text) {
+
+    $("message").value = text;
+
+    sendMessage();
+}
+
+
+// =====================================================
+// AUTHENTICATED API HELPER
+// =====================================================
 
 async function api(path, body) {
 
@@ -521,10 +575,9 @@ async function api(path, body) {
 }
 
 
-// ---------------------------------------------------------
-// CONNECT CUSTOMER
-// ---------------------------------------------------------
-// Creates the demo profile and stores the returned bearer token in memory.
+// =====================================================
+// CUSTOMER CONNECTION
+// =====================================================
 
 async function connect() {
 
@@ -557,12 +610,12 @@ async function connect() {
 
                 allergens: $("allergens").value
                     .split(",")
-                    .map(x => x.trim())
+                    .map(value => value.trim())
                     .filter(Boolean),
 
                 city: $("city").value,
 
-                budget: budget
+                budget
 
             })
 
@@ -571,7 +624,6 @@ async function connect() {
         const result = await response.json();
 
         if (!response.ok) {
-
             throw new Error(
                 JSON.stringify(result.detail || result)
             );
@@ -580,7 +632,6 @@ async function connect() {
         token = result.token;
 
         $("setup").style.display = "none";
-
         $("workspace").style.display = "grid";
 
         $("status").textContent =
@@ -590,9 +641,9 @@ async function connect() {
 
         $("message").focus();
 
-    } catch (e) {
+    } catch (error) {
 
-        $("error").textContent = e.message;
+        $("error").textContent = error.message;
 
     } finally {
 
@@ -601,10 +652,9 @@ async function connect() {
 }
 
 
-// ---------------------------------------------------------
-// SEND STREAMING MESSAGE
-// ---------------------------------------------------------
-// Reads server-sent events progressively and updates the chat and tool trace.
+// =====================================================
+// SSE STREAMING CHAT
+// =====================================================
 
 async function sendMessage() {
 
@@ -617,27 +667,21 @@ async function sendMessage() {
     $("message").value = "";
 
     $("send").disabled = true;
-
     $("message").disabled = true;
 
     confirmationId = "";
     pendingHighValue = false;
 
-    $("preview").style.display = "none";
-    $("preview").replaceChildren();
+    $("confirm")?.remove();
 
-    $("confirm").style.display = "none";
+    $("streamStatus").textContent = "Connecting to Genie...";
 
     addMessage("user", text);
 
-    // Keep only completed previous exchanges.
     const previousHistory = history.slice(-12);
 
     $("trace").textContent = "Waiting for Genie...";
 
-    $("streamStatus").textContent = "Connecting...";
-
-    // Create assistant message before receiving chunks.
     const assistantMessage = document.createElement("div");
 
     assistantMessage.className = "message assistant";
@@ -647,13 +691,12 @@ async function sendMessage() {
     let reply = "";
     let toolTrace = [];
     let buffer = "";
-
     let receivedDone = false;
 
 
-    // -----------------------------------------------------
-    // HANDLE INDIVIDUAL SSE EVENTS
-    // -----------------------------------------------------
+    // -----------------------------------------------
+    // EVENT HANDLER
+    // -----------------------------------------------
 
     function handleEvent(event) {
 
@@ -661,9 +704,7 @@ async function sendMessage() {
 
             case "delta": {
 
-                const chunk = event.text || "";
-
-                reply += chunk;
+                reply += event.text || "";
 
                 assistantMessage.textContent = reply;
 
@@ -676,62 +717,45 @@ async function sendMessage() {
                 break;
             }
 
-
             case "tool_start": {
 
                 toolTrace.push({
-
                     tool: event.tool,
-
                     arguments: event.arguments || {},
-
                     status: "running"
-
                 });
 
                 $("streamStatus").textContent =
-                    "Genie is using " + event.tool + "...";
+                    "Using " + event.tool + "...";
 
                 renderTrace(toolTrace);
 
                 break;
             }
 
-
             case "tool_result": {
 
                 const index = toolTrace.findIndex(
-
                     item =>
                         item.tool === event.tool &&
                         item.status === "running"
-
                 );
 
                 const completed = {
-
                     tool: event.tool,
-
                     arguments: event.arguments || {},
-
                     status: event.status,
-
                     result: event.result
-
                 };
 
                 if (index >= 0) {
-
                     toolTrace[index] = completed;
-
                 } else {
-
                     toolTrace.push(completed);
                 }
 
                 renderTrace(toolTrace);
 
-                // Display the order preview and confirmation button.
                 if (
                     event.tool === "preview_order" &&
                     event.result &&
@@ -742,7 +766,6 @@ async function sendMessage() {
 
                 break;
             }
-
 
             case "done": {
 
@@ -757,11 +780,11 @@ async function sendMessage() {
 
                 renderTrace(toolTrace);
 
-                $("streamStatus").textContent = "Response complete.";
+                $("streamStatus").textContent =
+                    "Response complete.";
 
                 break;
             }
-
 
             case "error": {
 
@@ -769,14 +792,13 @@ async function sendMessage() {
                     event.message || "Genie request failed."
                 );
             }
-
         }
     }
 
 
-    // -----------------------------------------------------
+    // -----------------------------------------------
     // SSE PARSER
-    // -----------------------------------------------------
+    // -----------------------------------------------
 
     function processBuffer() {
 
@@ -794,20 +816,16 @@ async function sendMessage() {
 
             if (!dataLines.length) continue;
 
-            const jsonText = dataLines.join("\n");
-
-            if (!jsonText.trim()) continue;
-
-            const event = JSON.parse(jsonText);
+            const event = JSON.parse(dataLines.join("\n"));
 
             handleEvent(event);
         }
     }
 
 
-    // -----------------------------------------------------
-    // FETCH STREAM
-    // -----------------------------------------------------
+    // -----------------------------------------------
+    // STREAM REQUEST
+    // -----------------------------------------------
 
     try {
 
@@ -816,70 +834,50 @@ async function sendMessage() {
             method: "POST",
 
             headers: {
-
                 "Content-Type": "application/json",
-
                 "Authorization": "Bearer " + token,
-
                 "Accept": "text/event-stream"
-
             },
 
             body: JSON.stringify({
-
                 message: text,
-
                 history: previousHistory
-
             })
 
         });
 
-
         if (!response.ok) {
 
-            let errorMessage = "Genie request failed.";
+            let message = "Genie request failed.";
 
             try {
 
                 const data = await response.json();
 
-                errorMessage =
-                    typeof data.detail === "string"
-                        ? data.detail
-                        : JSON.stringify(data.detail || data);
+                message = typeof data.detail === "string"
+                    ? data.detail
+                    : JSON.stringify(data.detail || data);
 
             } catch {}
 
-            throw new Error(errorMessage);
+            throw new Error(message);
         }
-
 
         if (!response.body) {
-
-            throw new Error(
-                "Streaming is not supported by this response."
-            );
+            throw new Error("Streaming is not supported.");
         }
-
 
         const contentType =
             response.headers.get("content-type") || "";
 
         if (!contentType.includes("text/event-stream")) {
-
-            throw new Error(
-                "The server did not return an SSE stream."
-            );
+            throw new Error("Server did not return an SSE stream.");
         }
 
-
-        $("streamStatus").textContent = "Genie is thinking...";
-
         const reader = response.body.getReader();
-
         const decoder = new TextDecoder();
 
+        $("streamStatus").textContent = "Genie is thinking...";
 
         while (true) {
 
@@ -895,53 +893,37 @@ async function sendMessage() {
             processBuffer();
         }
 
-
-        // Flush any remaining decoder content.
         buffer += decoder.decode();
 
         processBuffer();
 
-
         if (!receivedDone) {
-
             throw new Error(
-                "The stream ended before Genie completed its response."
+                "Stream ended before Genie completed."
             );
         }
 
-
         if (!reply) {
-
             assistantMessage.textContent =
                 "I couldn't generate a response.";
         }
 
-
-        // Store the completed exchange only once.
         history.push(
-            {
-                role: "user",
-                content: text
-            },
-            {
-                role: "assistant",
-                content: reply
-            }
+            { role: "user", content: text },
+            { role: "assistant", content: reply }
         );
 
         history = history.slice(-20);
 
-
-        // Refresh authoritative backend cart.
         await refreshCart();
 
+        // Update coupon progress after cart changes.
+        await loadCouponProgress(true);
 
-    } catch (e) {
+    } catch (error) {
 
         assistantMessage.textContent =
-            "Sorry, something went wrong: " + e.message;
-
-        $("trace").textContent = "Request failed.";
+            "Sorry, something went wrong: " + error.message;
 
         $("streamStatus").textContent = "Request failed.";
 
@@ -952,7 +934,6 @@ async function sendMessage() {
         isSending = false;
 
         $("send").disabled = false;
-
         $("message").disabled = false;
 
         $("message").focus();
@@ -960,19 +941,16 @@ async function sendMessage() {
 }
 
 
-// ---------------------------------------------------------
+// =====================================================
 // TOOL ACTIVITY
-// ---------------------------------------------------------
-// Presents tool calls, arguments, outcomes and errors for transparency.
+// =====================================================
 
 function renderTrace(trace) {
 
     $("trace").replaceChildren();
 
     if (!trace.length) {
-
         $("trace").textContent = "No tools were called.";
-
         return;
     }
 
@@ -982,16 +960,12 @@ function renderTrace(trace) {
 
         div.className = "tool";
 
+        const title = document.createElement("strong");
 
-        const strong = document.createElement("strong");
+        title.textContent =
+            item.tool + " · " + item.status;
 
-        strong.textContent =
-            (item.tool || "Unknown tool") +
-            " · " +
-            (item.status || "unknown");
-
-        div.appendChild(strong);
-
+        div.appendChild(title);
 
         const args = document.createElement("div");
 
@@ -1001,42 +975,336 @@ function renderTrace(trace) {
 
         div.appendChild(args);
 
-
         if (item.result !== undefined) {
 
             const result = document.createElement("div");
 
             result.className = "tool-result";
 
-            let resultText;
-
-            try {
-
-                resultText = JSON.stringify(item.result);
-
-            } catch {
-
-                resultText = String(item.result);
-            }
-
-            result.textContent = "Result: " + resultText;
+            result.textContent =
+                "Result: " + JSON.stringify(item.result);
 
             div.appendChild(result);
         }
 
-
         $("trace").appendChild(div);
-
     });
 
     $("trace").scrollTop = $("trace").scrollHeight;
 }
 
 
-// ---------------------------------------------------------
+// =====================================================
+// B1 — CART RENDERING AND CONTROLS
+// =====================================================
+
+async function refreshCart() {
+
+    if (!token) return;
+
+    const version = ++cartRequestVersion;
+
+    try {
+
+        const response = await fetch("/api/cart", {
+
+            headers: {
+                "Authorization": "Bearer " + token
+            }
+
+        });
+
+        if (!response.ok) {
+            throw new Error("Cart request failed.");
+        }
+
+        const result = await response.json();
+
+        if (version !== cartRequestVersion) return;
+
+        $("cart").replaceChildren();
+
+        if (!result.items || !result.items.length) {
+
+            $("cart").textContent = "Your cart is empty.";
+
+            return;
+        }
+
+        result.items.forEach(item => {
+
+            const container = document.createElement("div");
+
+            container.className = "cart-item";
+
+            const top = document.createElement("div");
+
+            top.className = "cart-item-top";
+
+            const name = document.createElement("span");
+
+            name.textContent = item.dish_name;
+
+            const price = document.createElement("strong");
+
+            price.textContent = "₹" + item.line_total;
+
+            top.append(name, price);
+
+            container.appendChild(top);
+
+            const quantity = document.createElement("div");
+
+            quantity.className = "small";
+
+            quantity.textContent =
+                "Quantity: " + item.quantity;
+
+            container.appendChild(quantity);
+
+            const actions = document.createElement("div");
+
+            actions.className = "cart-actions";
+
+            const minus = document.createElement("button");
+
+            minus.className = "secondary";
+            minus.textContent = "− 1";
+
+            minus.onclick = () => cartAdjustment(
+                item.dish_id,
+                -1
+            );
+
+            const plus = document.createElement("button");
+
+            plus.className = "secondary";
+            plus.textContent = "+ 1";
+
+            plus.onclick = () => cartAdjustment(
+                item.dish_id,
+                1
+            );
+
+            const remove = document.createElement("button");
+
+            remove.className = "danger";
+            remove.textContent = "Remove";
+
+            remove.onclick = () => removeCartItem(
+                item.dish_id
+            );
+
+            actions.append(minus, plus, remove);
+
+            container.appendChild(actions);
+
+            $("cart").appendChild(container);
+        });
+
+        const total = document.createElement("p");
+
+        const strong = document.createElement("strong");
+
+        strong.textContent = "Subtotal: ₹" + result.subtotal;
+
+        total.appendChild(strong);
+
+        $("cart").appendChild(total);
+
+    } catch (error) {
+
+        if (version === cartRequestVersion) {
+            $("cart").textContent = "Unable to load cart.";
+        }
+    }
+}
+
+
+async function cartAdjustment(dishId, delta) {
+
+    const quantityText = delta > 0
+        ? "Add one more of"
+        : "Remove one of";
+
+    const dishName = getCartDishName(dishId);
+
+    quickPrompt(
+        `${quantityText} ${dishName} in my cart.`
+    );
+}
+
+
+function getCartDishName(dishId) {
+
+    const lines = $("cart").querySelectorAll(".cart-item");
+
+    for (const line of lines) {
+
+        const buttons = line.querySelectorAll("button");
+
+        if (!buttons.length) continue;
+
+        if (buttons[0].onclick) {
+            // The backend tool will resolve the exact dish ID.
+        }
+    }
+
+    return `dish ${dishId}`;
+}
+
+
+async function removeCartItem(dishId) {
+
+    quickPrompt(
+        `Remove dish ${dishId} completely from my cart.`
+    );
+}
+
+
+// =====================================================
+// B3 — COUPON PROGRESS
+// =====================================================
+
+async function loadCouponProgress(silent = false) {
+
+    if (!token) return;
+
+    try {
+
+        const result = await api(
+            "/api/genie/chat",
+            {
+                message: "Show my coupon progress.",
+                history: []
+            }
+        );
+
+        // The chat endpoint is streaming, so this helper
+        // intentionally uses the existing conversation workflow.
+        if (!silent) {
+            quickPrompt(
+                "Check my coupon progress and suggest eligible add-ons."
+            );
+        }
+
+    } catch (error) {
+
+        if (!silent) {
+            addMessage(
+                "assistant",
+                "Unable to retrieve coupon progress. " + error.message
+            );
+        }
+    }
+}
+
+
+function renderCouponOffers(data) {
+
+    const box = $("couponOffers");
+
+    box.replaceChildren();
+
+    if (!data || !data.offers || !data.offers.length) {
+
+        box.textContent = data?.message || "No offers available.";
+
+        return;
+    }
+
+    data.offers.forEach(offer => {
+
+        const card = document.createElement("div");
+
+        card.className = "offer";
+
+        const heading = document.createElement("strong");
+
+        heading.textContent = offer.coupon_code;
+
+        card.appendChild(heading);
+
+        const progress = document.createElement("p");
+
+        progress.textContent = offer.eligible
+            ? "Your cart qualifies for this coupon."
+            : `Add ₹${offer.remaining_amount} more to qualify.`;
+
+        card.appendChild(progress);
+
+        const discount = document.createElement("p");
+
+        discount.textContent =
+            offer.discount_type === "percent"
+                ? `${offer.discount_value}% off, up to ₹${offer.maximum_discount}`
+                : `₹${offer.discount_value} off`;
+
+        card.appendChild(discount);
+
+        (offer.suggested_addons || []).forEach(addon => {
+
+            const suggestion = document.createElement("p");
+
+            suggestion.textContent =
+                `${addon.dish_name} — ₹${addon.price}`;
+
+            card.appendChild(suggestion);
+
+        });
+
+        const apply = document.createElement("button");
+
+        apply.className = "primary";
+
+        apply.textContent = offer.eligible
+            ? "Apply coupon"
+            : "Check this offer";
+
+        apply.onclick = () => {
+
+            if (offer.eligible) {
+
+                $("couponCode").value = offer.coupon_code;
+
+                applyCoupon();
+
+            } else {
+
+                quickPrompt(
+                    `Suggest how I can reach the ${offer.coupon_code} threshold.`
+                );
+            }
+        };
+
+        card.appendChild(apply);
+
+        box.appendChild(card);
+    });
+}
+
+
+async function applyCoupon() {
+
+    const code = $("couponCode").value.trim().toUpperCase();
+
+    if (!code) {
+        addMessage(
+            "assistant",
+            "Enter a coupon code first."
+        );
+        return;
+    }
+
+    quickPrompt(
+        `Apply coupon ${code} to my cart and show me the complete order preview.`
+    );
+}
+
+
+// =====================================================
 // ORDER PREVIEW
-// ---------------------------------------------------------
-// Displays the server-generated preview and its short-lived confirmation ID.
+// =====================================================
 
 function showPreview(data) {
 
@@ -1050,13 +1318,11 @@ function showPreview(data) {
 
     box.replaceChildren();
 
-
     const heading = document.createElement("strong");
 
     heading.textContent = "Order preview";
 
     box.appendChild(heading);
-
 
     (data.items || []).forEach(item => {
 
@@ -1066,16 +1332,49 @@ function showPreview(data) {
             `${item.quantity} × ${item.dish_name} — ₹${item.total_price}`;
 
         box.appendChild(line);
-
     });
 
+    const subtotal = document.createElement("p");
+
+    subtotal.textContent =
+        "Subtotal: ₹" + data.subtotal;
+
+    box.appendChild(subtotal);
+
+    const delivery = document.createElement("p");
+
+    delivery.textContent =
+        "Delivery fee: ₹" + data.delivery_fee;
+
+    box.appendChild(delivery);
+
+    if (data.coupon_code) {
+
+        const coupon = document.createElement("p");
+
+        coupon.textContent =
+            "Coupon: " + data.coupon_code;
+
+        box.appendChild(coupon);
+    }
+
+    const discount = document.createElement("p");
+
+    discount.textContent =
+        "Discount: −₹" + (data.discount_amount || 0);
+
+    box.appendChild(discount);
 
     const total = document.createElement("p");
 
-    total.textContent = "Total: ₹" + data.total;
+    const totalStrong = document.createElement("strong");
+
+    totalStrong.textContent =
+        "Final total: ₹" + data.total;
+
+    total.appendChild(totalStrong);
 
     box.appendChild(total);
-
 
     const eta = document.createElement("p");
 
@@ -1086,44 +1385,46 @@ function showPreview(data) {
 
     box.appendChild(eta);
 
+    const button = document.createElement("button");
 
-    $("confirm").style.display = "block";
+    button.className = "primary";
+    button.id = "confirm";
+    button.style.width = "100%";
+    button.style.marginTop = "10px";
 
-    $("confirm").disabled = false;
-
-    $("confirm").textContent = pendingHighValue
+    button.textContent = pendingHighValue
         ? "Review ₹2,000+ order and confirm"
         : "Confirm and place order";
+
+    button.onclick = confirmOrder;
+
+    box.appendChild(button);
 }
 
 
-// ---------------------------------------------------------
-// CONFIRM ORDER
-// ---------------------------------------------------------
-// Places an order only after an explicit customer action.
+// =====================================================
+// EXPLICIT ORDER CONFIRMATION
+// =====================================================
 
 async function confirmOrder() {
 
     if (!confirmationId || isConfirming) return;
 
-
     if (pendingHighValue) {
 
         const approved = window.confirm(
-
             "This order exceeds ₹2,000. " +
             "Do you explicitly approve this higher-value order?"
-
         );
 
         if (!approved) return;
     }
 
-
     isConfirming = true;
 
-    $("confirm").disabled = true;
+    const button = $("confirm");
 
+    if (button) button.disabled = true;
 
     try {
 
@@ -1135,149 +1436,148 @@ async function confirmOrder() {
             }
         );
 
-
         addMessage(
             "assistant",
-
             `Order placed successfully!\n` +
             `Order ID: ${result.order_id}\n` +
             `Status: ${result.status}\n` +
+            `Subtotal: ₹${result.subtotal}\n` +
+            `Discount: ₹${result.discount_amount || 0}\n` +
             `Total: ₹${result.total}`
         );
 
-
-        history.push({
-
-            role: "assistant",
-
-            content: "Order placed. Order ID: " + result.order_id
-
-        });
-
-        history = history.slice(-20);
-
-
         confirmationId = "";
-
         pendingHighValue = false;
 
-
         $("preview").style.display = "none";
-
         $("preview").replaceChildren();
-
-        $("confirm").style.display = "none";
-
 
         await refreshCart();
 
+        startOrderTracking(result.order_id);
 
-    } catch (e) {
+    } catch (error) {
 
         addMessage(
             "assistant",
-            "Order was not placed: " + e.message
+            "Order was not placed: " + error.message
         );
 
     } finally {
 
         isConfirming = false;
-
-        $("confirm").disabled = false;
     }
 }
 
 
-// ---------------------------------------------------------
-// REFRESH CART
-// ---------------------------------------------------------
-// Re-fetches the backend cart; request versioning prevents stale UI updates.
+// =====================================================
+// G3 — LIVE ORDER TRACKING
+// =====================================================
 
-async function refreshCart() {
+async function startOrderTracking(orderId) {
 
-    if (!token) return;
+    activeTrackingOrder = orderId;
 
-    const requestVersion = ++cartRequestVersion;
-
+    addMessage(
+        "assistant",
+        "Live tracking started for " + orderId
+    );
 
     try {
 
-        const response = await fetch("/api/cart", {
-
-            headers: {
-
-                "Authorization": "Bearer " + token
-
+        const response = await fetch(
+            `/api/genie/orders/${encodeURIComponent(orderId)}/stream`,
+            {
+                headers: {
+                    "Authorization": "Bearer " + token
+                }
             }
-
-        });
-
+        );
 
         if (!response.ok) {
-
-            throw new Error("Cart request failed.");
+            throw new Error("Unable to start tracking.");
         }
 
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
 
-        const result = await response.json();
+        let buffer = "";
 
+        while (true) {
 
-        // Ignore stale concurrent responses.
-        if (requestVersion !== cartRequestVersion) return;
+            const { value, done } = await reader.read();
 
+            if (done) break;
 
-        $("cart").replaceChildren();
+            buffer += decoder.decode(
+                value,
+                { stream: true }
+            );
 
+            const events = buffer.split(/\r?\n\r?\n/);
 
-        if (!result.items || !result.items.length) {
+            buffer = events.pop() || "";
 
-            $("cart").textContent = "Your cart is empty.";
+            for (const event of events) {
 
-            return;
+                const line = event
+                    .split(/\r?\n/)
+                    .find(value => value.startsWith("data:"));
+
+                if (!line) continue;
+
+                const update = JSON.parse(
+                    line.slice(5).trim()
+                );
+
+                if (update.type !== "order_status") continue;
+
+                if (activeTrackingOrder !== orderId) {
+                    reader.cancel();
+                    return;
+                }
+
+                const order = update.order;
+
+                const messages = {
+                    PLACED: "Your order has been placed.",
+                    ACCEPTED: "The restaurant accepted your order.",
+                    PREPARING: "Your food is being prepared.",
+                    OUT_FOR_DELIVERY: "Your order is out for delivery.",
+                    DELIVERED: "Your order has been delivered.",
+                    CANCELLED: "Your order has been cancelled."
+                };
+
+                addMessage(
+                    "assistant",
+                    `Live update · ${orderId}\n` +
+                    (messages[order.status] || order.status)
+                );
+
+                if (
+                    order.status === "DELIVERED" ||
+                    order.status === "CANCELLED"
+                ) {
+
+                    activeTrackingOrder = null;
+
+                    reader.cancel();
+
+                    return;
+                }
+            }
         }
 
+    } catch (error) {
 
-        result.items.forEach(item => {
+        if (activeTrackingOrder === orderId) {
 
-            const line = document.createElement("div");
+            addMessage(
+                "assistant",
+                "Live tracking disconnected. You can still ask Genie for your order status."
+            );
 
-            line.className = "cart-item";
-
-
-            const name = document.createElement("span");
-
-            name.textContent =
-                `${item.quantity} × ${item.dish_name}`;
-
-
-            const price = document.createElement("strong");
-
-            price.textContent = "₹" + item.line_total;
-
-
-            line.append(name, price);
-
-            $("cart").appendChild(line);
-
-        });
-
-
-        const total = document.createElement("p");
-
-        const strong = document.createElement("strong");
-
-        strong.textContent = "Total: ₹" + result.total;
-
-        total.appendChild(strong);
-
-        $("cart").appendChild(total);
-
-
-    } catch (e) {
-
-        if (requestVersion === cartRequestVersion) {
-
-            $("cart").textContent = "Unable to load cart.";
+            activeTrackingOrder = null;
         }
     }
 }

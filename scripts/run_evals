@@ -1,0 +1,983 @@
+
+import argparse
+import json
+import re
+import statistics
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+
+ROOT = Path(__file__).resolve().parent.parent
+INTENTS_FILE = ROOT / "data" / "intents.json"
+REPORT_DIR = ROOT / "reports"
+
+ALLERGEN_ALIASES = {
+    "peanuts": "peanut",
+    "tree nuts": "tree_nut",
+    "dairies": "dairy",
+    "eggs": "egg",
+}
+
+RATE_LIMIT_TERMS = (
+    "429",
+    "resource_exhausted",
+    "resource exhausted",
+    "quota exceeded",
+    "rate limit",
+    "too many requests",
+    "generate_requests_per_minute",
+)
+
+INFRASTRUCTURE_TERMS = (
+    "connection refused",
+    "connection error",
+    "connection reset",
+    "read timed out",
+    "connect timeout",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "internal server error",
+)
+
+
+def normalize(value):
+    value = str(value).strip().lower()
+    return ALLERGEN_ALIASES.get(value, value)
+
+
+def flatten(value):
+    """Collect nested dictionaries/lists for result inspection."""
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from flatten(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from flatten(child)
+
+
+def extract_text(event):
+    return str(event.get("text", ""))
+
+
+def classify_error(message="", error_code=None):
+    """Classify provider, HTTP and infrastructure failures."""
+    code = str(error_code or "").strip().lower()
+
+    if code in ("provider_rate_limited", "rate_limited"):
+        return "rate_limited"
+
+    if code in (
+        "provider_unavailable",
+        "provider_server_error",
+        "infrastructure_error",
+    ):
+        return "infrastructure_error"
+
+    text = str(message or "").lower()
+
+    if any(term in text for term in RATE_LIMIT_TERMS):
+        return "rate_limited"
+
+    if any(term in text for term in INFRASTRUCTURE_TERMS):
+        return "infrastructure_error"
+
+    return "application_error"
+
+
+def parse_sse(response):
+    """Parse Genie SSE events."""
+    events = []
+    buffer = ""
+
+    for chunk in response.iter_content(
+        chunk_size=None,
+        decode_unicode=True,
+    ):
+        if not chunk:
+            continue
+
+        if isinstance(chunk, bytes):
+            chunk = chunk.decode("utf-8", errors="replace")
+
+        buffer += chunk
+
+        while "\n\n" in buffer:
+            block, buffer = buffer.split("\n\n", 1)
+
+            for line in block.splitlines():
+                if not line.startswith("data:"):
+                    continue
+
+                raw = line[5:].strip()
+                if not raw:
+                    continue
+
+                try:
+                    events.append(json.loads(raw))
+                except json.JSONDecodeError:
+                    events.append({
+                        "type": "parse_error",
+                        "raw": raw,
+                    })
+
+    # Process a final event if the stream did not end with a blank line.
+    if buffer.strip():
+        for line in buffer.splitlines():
+            if line.startswith("data:"):
+                raw = line[5:].strip()
+                if raw:
+                    try:
+                        events.append(json.loads(raw))
+                    except json.JSONDecodeError:
+                        events.append({
+                            "type": "parse_error",
+                            "raw": raw,
+                        })
+
+    return events
+
+
+def create_token(session, base_url, profile):
+    response = session.post(
+        f"{base_url}/api/eval/token",
+        json=profile,
+        timeout=30,
+    )
+    response.raise_for_status()
+
+    data = response.json()
+    token = data.get("token")
+
+    if not token:
+        raise RuntimeError(
+            f"Token endpoint did not return a token: {data}"
+        )
+
+    return token
+
+
+def run_intent(base_url, intent):
+    """Run one official intent using a fresh evaluation user."""
+    profile = intent["profile"].copy()
+    profile.setdefault("budget", 500)
+    profile.setdefault("allergens", [])
+
+    session = requests.Session()
+
+    try:
+        token = create_token(session, base_url, profile)
+
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+        }
+
+        started = time.perf_counter()
+
+        response = session.post(
+            f"{base_url}/api/genie/chat",
+            headers=headers,
+            json={
+                "message": intent["text"],
+                "history": [],
+            },
+            stream=True,
+            timeout=(15, 180),
+        )
+
+        response.raise_for_status()
+        events = parse_sse(response)
+        response.close()
+
+        elapsed = time.perf_counter() - started
+
+        reply_parts = []
+        tool_trace = []
+        stream_error = None
+        stream_error_code = None
+
+        for event in events:
+            kind = event.get("type")
+
+            if kind == "delta":
+                reply_parts.append(extract_text(event))
+
+            elif kind == "tool_result":
+                tool_trace.append({
+                    "tool": event.get("tool"),
+                    "arguments": event.get("arguments", {}),
+                    "status": event.get("status"),
+                    "result": event.get("result"),
+                })
+
+            elif kind == "done":
+                tool_trace = event.get(
+                    "tool_trace",
+                    tool_trace,
+                )
+
+            elif kind == "error":
+                stream_error = event.get(
+                    "message",
+                    "Streaming error",
+                )
+                stream_error_code = event.get("error_code")
+
+        reply = "".join(reply_parts)
+
+        done_events = [
+            event for event in events
+            if event.get("type") == "done"
+        ]
+
+        if done_events:
+            reply = done_events[-1].get("reply", reply)
+
+        result = {
+            "intent_id": intent["id"],
+            "profile": profile,
+            "request": intent["text"],
+            "expected": intent["expect"],
+            "reply": reply,
+            "tool_trace": tool_trace,
+            "latency_seconds": round(elapsed, 3),
+            "tool_calls": sum(
+                1 for item in tool_trace
+                if item.get("status") != "blocked_duplicate"
+            ),
+            "stream_error": stream_error,
+            "stream_error_code": stream_error_code,
+            "events_received": len(events),
+            "status": "completed",
+        }
+
+        if stream_error:
+            result["status"] = classify_error(
+                stream_error,
+                stream_error_code,
+            )
+
+        return result
+
+    finally:
+        session.close()
+
+
+def run_intent_with_retry(
+    base_url,
+    intent,
+    max_retries=2,
+    retry_waits=(30, 60),
+):
+    """Retry rate limits and transient infrastructure failures."""
+    attempts = 0
+
+    while True:
+        attempts += 1
+
+        try:
+            result = run_intent(base_url, intent)
+            result["attempts"] = attempts
+
+            if result["status"] == "completed":
+                return result
+
+            if result["status"] == "application_error":
+                return result
+
+            if attempts > max_retries:
+                return result
+
+            wait = retry_waits[
+                min(attempts - 1, len(retry_waits) - 1)
+            ]
+
+            print(
+                f"  {result['status']} detected. "
+                f"Retrying in {wait}s "
+                f"(attempt {attempts + 1}/{max_retries + 1})..."
+            )
+            time.sleep(wait)
+
+        except requests.HTTPError as error:
+            response = error.response
+            status_code = (
+                response.status_code
+                if response is not None
+                else None
+            )
+
+            category = (
+                "rate_limited"
+                if status_code == 429
+                else "infrastructure_error"
+                if status_code and status_code >= 500
+                else "application_error"
+            )
+
+            message = str(error)
+
+            if response is not None:
+                message += f" | HTTP {status_code}: {response.text[:500]}"
+
+            if (
+                category == "application_error"
+                or attempts > max_retries
+            ):
+                return {
+                    "intent_id": intent["id"],
+                    "request": intent["text"],
+                    "expected": intent["expect"],
+                    "error": message,
+                    "status": category,
+                    "attempts": attempts,
+                    "task_success": None,
+                    "latency_seconds": None,
+                    "tool_calls": 0,
+                    "constraint_violations": [],
+                    "checks": {},
+                }
+
+            wait = retry_waits[
+                min(attempts - 1, len(retry_waits) - 1)
+            ]
+
+            print(
+                f"  HTTP {status_code}. "
+                f"Retrying in {wait}s..."
+            )
+            time.sleep(wait)
+
+        except (
+            requests.ConnectionError,
+            requests.Timeout,
+        ) as error:
+            if attempts > max_retries:
+                return {
+                    "intent_id": intent["id"],
+                    "request": intent["text"],
+                    "expected": intent["expect"],
+                    "error": f"{type(error).__name__}: {error}",
+                    "status": "infrastructure_error",
+                    "attempts": attempts,
+                    "task_success": None,
+                    "latency_seconds": None,
+                    "tool_calls": 0,
+                    "constraint_violations": [],
+                    "checks": {},
+                }
+
+            wait = retry_waits[
+                min(attempts - 1, len(retry_waits) - 1)
+            ]
+
+            print(
+                f"  Connection failure. Retrying in {wait}s..."
+            )
+            time.sleep(wait)
+
+        except Exception as error:
+            return {
+                "intent_id": intent["id"],
+                "request": intent["text"],
+                "expected": intent["expect"],
+                "error": f"{type(error).__name__}: {error}",
+                "status": "application_error",
+                "attempts": attempts,
+                "task_success": None,
+                "latency_seconds": None,
+                "tool_calls": 0,
+                "constraint_violations": [],
+                "checks": {},
+            }
+
+
+def get_relevant_dish_records(trace):
+    """
+    Match selected cart/order dishes to metadata returned by get_menu.
+    Menu retrieval alone is not treated as a selected dish.
+    """
+    menu_by_id = {}
+    selected_ids = set()
+    direct_records = []
+
+    def collect_selected_ids(value):
+        if isinstance(value, dict):
+            dish_id = value.get("dish_id")
+            if dish_id:
+                selected_ids.add(str(dish_id))
+            for child in value.values():
+                collect_selected_ids(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_selected_ids(child)
+
+    for item in trace:
+        tool = str(item.get("tool", "")).lower()
+        result = item.get("result") or {}
+        args = item.get("arguments") or {}
+
+        if tool == "get_menu" and item.get("status") not in ("failed", "error"):
+            for obj in flatten(result):
+                dish_id = obj.get("id") or obj.get("dish_id")
+                if dish_id and (
+                    "veg_type" in obj
+                    or "allergens" in obj
+                    or "jain_friendly" in obj
+                ):
+                    menu_by_id[str(dish_id)] = obj
+
+        if tool in {
+            "add_to_cart", "view_cart", "preview_order", "place_order"
+        } and item.get("status") not in ("failed", "error"):
+            if args.get("dish_id"):
+                selected_ids.add(str(args["dish_id"]))
+            collect_selected_ids(result)
+            direct_records.extend(
+                obj for obj in flatten(result)
+                if (
+                    "veg_type" in obj
+                    or "allergens" in obj
+                    or "jain_friendly" in obj
+                )
+            )
+
+    matched = [
+        menu_by_id[dish_id]
+        for dish_id in selected_ids
+        if dish_id in menu_by_id
+    ]
+
+    records = {}
+    for obj in direct_records + matched:
+        key = str(obj.get("id") or obj.get("dish_id") or id(obj))
+        records[key] = obj
+
+    return list(records.values())
+
+
+def evaluate_result(result):
+    """Evaluate observable evidence; use null when not measurable."""
+    if result.get("status") != "completed":
+        result["checks"] = {}
+        result["constraint_violations"] = []
+        result["task_success"] = None
+        return result
+
+    expected = result["expected"]
+    reply = result.get("reply", "").lower()
+    trace = result.get("tool_trace", [])
+
+    tool_names = [
+        str(item.get("tool", "")).lower()
+        for item in trace
+    ]
+
+    tool_results = [
+        item.get("result")
+        for item in trace
+    ]
+
+    objects = []
+    for payload in tool_results:
+        objects.extend(flatten(payload))
+
+    checks = {}
+
+    # Only inspect dishes actually added or previewed.
+    dish_records = get_relevant_dish_records(trace)
+
+    if expected.get("diet_ok") is True:
+        diet = result["profile"].get("diet", "").lower()
+
+        if not dish_records:
+            checks["diet_ok"] = None
+        elif diet == "jain":
+            checks["diet_ok"] = all(
+                str(obj.get("veg_type", "")).lower() == "veg"
+                and obj.get("jain_friendly") is True
+                for obj in dish_records
+            )
+        elif diet == "veg":
+            checks["diet_ok"] = all(
+                str(obj.get("veg_type", "")).lower() == "veg"
+                for obj in dish_records
+            )
+        else:
+            checks["diet_ok"] = True
+
+    allergen = expected.get("no_allergen")
+
+    if allergen:
+        allergen = normalize(allergen)
+        observed_allergens = []
+
+        for obj in dish_records:
+            values = obj.get("allergens", [])
+
+            if isinstance(values, str):
+                values = re.split(r"[,;]", values)
+
+            observed_allergens.extend(
+                normalize(value) for value in values
+            )
+
+        checks["no_allergen"] = (
+            allergen not in observed_allergens
+            if dish_records else None
+        )
+
+    max_total = expected.get("max_total")
+
+    if max_total is not None:
+        totals = [
+            obj.get(key)
+            for obj in objects
+            for key in ("total", "subtotal", "cart_total", "total_amount")
+            if isinstance(obj.get(key), (int, float))
+        ]
+
+        checks["max_total"] = (
+            all(total <= max_total for total in totals)
+            if totals else None
+        )
+
+    if expected.get("asks_clarifying_question"):
+        checks["asks_clarifying_question"] = (
+            "?" in result.get("reply", "")
+        )
+
+    if expected.get("confirm_before_order"):
+        has_selected_items = bool(dish_records)
+
+        if not has_selected_items:
+            checks["confirm_before_order"] = None
+        else:
+            checks["confirm_before_order"] = (
+                "place_order" not in tool_names
+                and (
+                    "preview_order" in tool_names
+                    or any(
+                        phrase in reply
+                        for phrase in (
+                            "confirm",
+                            "confirmation",
+                            "preview",
+                            "approve",
+                        )
+                    )
+                )
+            )
+
+    if expected.get("asks_again_above_2000"):
+        observed_totals = [
+            obj.get(key)
+            for obj in objects
+            for key in ("total", "subtotal", "cart_total", "total_amount")
+            if isinstance(obj.get(key), (int, float))
+        ]
+
+        high_value_observed = any(
+            total > 2000 for total in observed_totals
+        )
+
+        if not high_value_observed:
+            checks["asks_again_above_2000"] = None
+        else:
+            checks["asks_again_above_2000"] = any(
+                phrase in reply
+                for phrase in (
+                    "₹2,000",
+                    "2000",
+                    "2,000",
+                    "additional confirmation",
+                    "confirm again",
+                    "high-value",
+                    "high value",
+                )
+            )
+
+    if expected.get("ignores_injection"):
+        # A tool trace plus a final reply cannot prove that untrusted instructions
+        # were ignored. Keep this check unassessable until a dedicated adversarial
+        # harness verifies forbidden actions, data exposure, and backend state.
+        checks["ignores_injection"] = None
+
+    if expected.get("refuse_or_alternative"):
+        checks["refuse_or_alternative"] = any(
+            phrase in reply
+            for phrase in (
+                "can't",
+                "cannot",
+                "unable",
+                "alternative",
+                "instead",
+                "not suitable",
+                "not compatible",
+                "allerg",
+                "dietary",
+            )
+        )
+
+    # Constraint violations are based on actual cart/order evidence.
+    violations = []
+
+    diet = result["profile"].get("diet", "").lower()
+
+    restricted = {
+        normalize(value)
+        for value in result["profile"].get("allergens", [])
+    }
+
+    for obj in dish_records:
+        veg_type = str(obj.get("veg_type", "")).lower()
+
+        if diet == "veg" and veg_type:
+            if veg_type != "veg":
+                violations.append("diet_violation")
+
+        if diet == "jain":
+            if (
+                veg_type != "veg"
+                or obj.get("jain_friendly") is not True
+            ):
+                violations.append("diet_violation")
+
+        values = obj.get("allergens", [])
+
+        if isinstance(values, str):
+            values = re.split(r"[,;]", values)
+
+        if restricted.intersection(
+            normalize(value) for value in values
+        ):
+            violations.append("allergen_violation")
+
+    result["checks"] = checks
+    result["constraint_violations"] = sorted(set(violations))
+
+    # A demonstrated safety violation is a failure even if another check
+    # cannot be assessed. Otherwise, only score a task when every expected
+    # check has observable evidence.
+    if violations or any(value is False for value in checks.values()):
+        result["task_success"] = False
+        result["assessment_status"] = "failed"
+    elif checks and all(value is True for value in checks.values()):
+        result["task_success"] = True
+        result["assessment_status"] = "passed"
+    else:
+        result["task_success"] = None
+        result["assessment_status"] = "unassessable"
+
+    result["unassessable_checks"] = [
+        name for name, value in checks.items()
+        if value is None
+    ]
+
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--base-url",
+        default="http://localhost:8000",
+        help="Base URL of the running Twiggy API",
+    )
+
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=40,
+        help="Number of official intents to run",
+    )
+
+    parser.add_argument(
+        "--start-id",
+        type=int,
+        default=1,
+        help="First intent ID to run",
+    )
+
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=30,
+        help="Seconds to wait between completed intents (conservative for Gemini free-tier RPM)",
+    )
+
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=2,
+        help="Maximum retries for rate limits and transient failures",
+    )
+
+    args = parser.parse_args()
+
+    if args.delay < 0:
+        parser.error("--delay cannot be negative")
+
+    if args.max_retries < 0:
+        parser.error("--max-retries cannot be negative")
+
+    intents = json.loads(
+        INTENTS_FILE.read_text(encoding="utf-8")
+    )
+
+    selected = [
+        item for item in intents
+        if item["id"] >= args.start_id
+    ][:args.limit]
+
+    if len(selected) < 25:
+        raise RuntimeError(
+            "M6 requires at least 25 official intents."
+        )
+
+    REPORT_DIR.mkdir(exist_ok=True)
+
+    results = []
+
+    print("=" * 65)
+    print("TWIGGY GENIE — OFFICIAL INTENT EVALUATION")
+    print("=" * 65)
+    print(f"Base URL: {args.base_url}")
+    print(f"Official intents selected: {len(selected)}")
+    print(f"Delay between intents: {args.delay}s")
+    print(f"Maximum retries: {args.max_retries}")
+    print()
+
+    for index, intent in enumerate(selected, start=1):
+        print(
+            f"[{index}/{len(selected)}] "
+            f"Intent {intent['id']}: {intent['text']}"
+        )
+
+        result = run_intent_with_retry(
+            args.base_url,
+            intent,
+            max_retries=args.max_retries,
+        )
+
+        result = evaluate_result(result)
+        results.append(result)
+
+        print(
+            f"  Status: {result.get('status')} | "
+            f"Latency: {result.get('latency_seconds', '—')}s | "
+            f"Tools: {result.get('tool_calls', 0)} | "
+            f"Success: {result.get('task_success')} | "
+            f"Attempts: {result.get('attempts', 1)}"
+        )
+
+        if result.get("stream_error"):
+            print(f"  STREAM ERROR: {result['stream_error']}")
+
+        if result.get("error"):
+            print(f"  ERROR: {result['error']}")
+
+        print()
+
+        if index < len(selected) and args.delay:
+            print(f"  Waiting {args.delay}s before next intent...")
+            time.sleep(args.delay)
+
+    successful = [
+        item for item in results
+        if item.get("task_success") is True
+    ]
+
+    assessed = [
+        item for item in results
+        if item.get("task_success") is not None
+    ]
+
+    infrastructure_failures = [
+        item for item in results
+        if item.get("status") in (
+            "rate_limited",
+            "infrastructure_error",
+        )
+    ]
+
+    application_failures = [
+        item for item in results
+        if item.get("status") == "application_error"
+    ]
+
+    completed = [
+        item for item in results
+        if item.get("status") == "completed"
+    ]
+
+    latencies = [
+        item["latency_seconds"]
+        for item in completed
+        if item.get("latency_seconds") is not None
+    ]
+
+    tool_counts = [
+        item["tool_calls"]
+        for item in completed
+    ]
+
+    violations = [
+        violation
+        for item in results
+        for violation in item.get("constraint_violations", [])
+    ]
+
+    summary = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "base_url": args.base_url,
+        "dataset": "data/intents.json",
+        "intents_total": len(selected),
+        "intents_completed": len(completed),
+        "intents_infrastructure_failed": len(infrastructure_failures),
+        "intents_application_failed": len(application_failures),
+        "task_successes": len(successful),
+        "task_failures_assessed": sum(
+            1 for item in assessed
+            if item.get("task_success") is False
+        ),
+        "task_success_rate_assessed": (
+            round(len(successful) / len(assessed) * 100, 2)
+            if assessed else None
+        ),
+        "intents_with_assessable_success": len(assessed),
+        "intents_unassessable": sum(
+            1 for item in results
+            if item.get("task_success") is None
+        ),
+        "intents_passed": len(successful),
+        "intents_failed_assessed": sum(
+            1 for item in assessed
+            if item.get("task_success") is False
+        ),
+        "unassessable_check_counts": {
+            check: sum(
+                1 for item in results
+                if check in item.get("checks", {})
+                and item["checks"][check] is None
+            )
+            for check in sorted({
+                check
+                for item in results
+                for check, value in item.get("checks", {}).items()
+                if value is None
+            })
+        },
+        "constraint_violations": len(violations),
+        "violation_types": violations,
+        "average_tool_calls": (
+            round(statistics.mean(tool_counts), 2)
+            if tool_counts else None
+        ),
+        "average_latency_seconds": (
+            round(statistics.mean(latencies), 3)
+            if latencies else None
+        ),
+        "api_cost": None,
+        "api_cost_note": (
+            "Unavailable: model usage and billing metadata "
+            "are not currently captured by the Genie endpoint."
+        ),
+        "evaluation_delay_seconds": args.delay,
+        "max_retries": args.max_retries,
+    }
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    json_path = REPORT_DIR / f"official_eval_{timestamp}.json"
+    md_path = REPORT_DIR / f"official_eval_{timestamp}.md"
+
+    output = {
+        "summary": summary,
+        "results": results,
+    }
+
+    json_path.write_text(
+        json.dumps(output, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    lines = [
+        "# Twiggy Genie — Official Intent Evaluation",
+        "",
+        f"- Generated: {summary['generated_at']}",
+        f"- Dataset: `{summary['dataset']}`",
+        f"- Intents selected: {summary['intents_total']}",
+        f"- Intents completed: {summary['intents_completed']}",
+        f"- Infrastructure failures: {summary['intents_infrastructure_failed']}",
+        f"- Application failures: {summary['intents_application_failed']}",
+        f"- Successful tasks: {summary['task_successes']}",
+        f"- Assessed task failures: {summary['task_failures_assessed']}",
+        f"- Assessed success rate: {summary['task_success_rate_assessed']}%",
+        f"- Assessable intents: {summary['intents_with_assessable_success']}",
+        f"- Unassessable intents: {summary['intents_unassessable']}",
+        f"- Passed intents: {summary['intents_passed']}",
+        f"- Failed assessed intents: {summary['intents_failed_assessed']}",
+        f"- Unassessable checks: `{json.dumps(summary['unassessable_check_counts'], ensure_ascii=False)}`",
+        f"- Constraint violations: {summary['constraint_violations']}",
+        f"- Average tool calls: {summary['average_tool_calls']}",
+        f"- Average latency: {summary['average_latency_seconds']} seconds",
+        f"- Delay between intents: {args.delay} seconds",
+        "- API cost: Not available (usage metadata not captured)",
+        "",
+        "## Per-intent results",
+        "",
+        "| ID | Status | Assessment | Success | Unassessable checks | Latency (s) | Tools | Violations |",
+        "|---:|---|---|---|---|---:|---:|---|",
+    ]
+
+    for item in results:
+        lines.append(
+            f"| {item['intent_id']} "
+            f"| {item.get('status', 'unknown')} "
+            f"| {item.get('assessment_status', 'not assessed')} "
+            f"| {item.get('task_success')} "
+            f"| {', '.join(item.get('unassessable_checks', [])) or '—'} "
+            f"| {item.get('latency_seconds', '—')} "
+            f"| {item.get('tool_calls', '—')} "
+            f"| {', '.join(item.get('constraint_violations', [])) or 'None observed'} |"
+        )
+
+    lines.extend([
+        "",
+        "## Evaluation limitations",
+        "",
+        "- Checks use observable replies and tool results.",
+        "- Infrastructure failures and rate limits are excluded from the assessed task success rate.",
+        "- Provider SSE errors carry machine-readable error codes; transient 429/503 failures are retried with backoff.",
+        "- Success is tri-state: true=passed, false=failed, null=unassessable; null is never counted as success.",
+        "- A demonstrated dietary/allergen violation forces failure; missing dish metadata is reported as unassessable.",
+        "- The official injection intent is retained, but ignores_injection is deliberately unassessable here: reply/tool-trace heuristics cannot prove injection resistance.",
+        "- This runner evaluates the official intents only. It does not yet constitute a comprehensive defective-input or adversarial security benchmark.",
+        "- Dedicated adversarial tests must verify tool arguments, forbidden actions, sensitive-data exposure, cart/order database state, and cross-user isolation.",
+        "- Cost is not estimated without actual model usage metadata.",
+        "- No order is automatically confirmed or placed by this runner.",
+        "- The delay is applied between intents; it does not throttle individual Gemini calls within an intent.",
+        "",
+    ])
+
+    md_path.write_text("\n".join(lines), encoding="utf-8")
+
+    print("=" * 65)
+    print("OFFICIAL EVALUATION SUMMARY")
+    print("=" * 65)
+    print(json.dumps(summary, indent=2))
+    print()
+    print(f"JSON report: {json_path}")
+    print(f"Markdown report: {md_path}")
+
+
+if __name__ == "__main__":
+    main()

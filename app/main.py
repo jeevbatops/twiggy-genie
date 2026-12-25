@@ -24,7 +24,21 @@ from app.services.distance_service import (
 )
 from app.api.genie import router as genie_router
 
-mcp_app = mcp.streamable_http_app()
+from mcp.server.transport_security import TransportSecuritySettings
+
+mcp_app = mcp.streamable_http_app(
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "localhost",
+            "localhost:*",
+            "127.0.0.1",
+            "127.0.0.1:*",
+            "testserver",
+        ],
+        validate_host=True,
+    )
+)
 
 
 @asynccontextmanager

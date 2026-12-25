@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field
 from typing import Literal
+
+from pydantic import BaseModel, Field
 
 
 class OrderItemPreview(BaseModel):
@@ -15,6 +16,8 @@ class OrderPreviewResponse(BaseModel):
     items: list[OrderItemPreview]
     subtotal: float
     delivery_fee: float
+    discount_amount: float = 0.0
+    coupon_code: str | None = None
     total: float
     estimated_delivery_minutes: int
     status: Literal["AWAITING_CONFIRMATION"] = "AWAITING_CONFIRMATION"
@@ -30,6 +33,8 @@ class OrderResponse(BaseModel):
     items: list[OrderItemPreview]
     subtotal: float
     delivery_fee: float
+    discount_amount: float = 0.0
+    coupon_code: str | None = None
     total: float
     estimated_delivery_minutes: int
     status: Literal[
