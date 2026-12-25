@@ -85,6 +85,35 @@ def test_update_quantity(service):
     assert cart.total == 1029
 
 
+def test_adjust_quantity_by_delta(service):
+
+    service.add_item("user1", "D0001", 1)
+
+    cart = service.adjust_quantity(
+        "user1", "D0001", 1
+    )
+
+    assert len(cart.items) == 1
+    assert cart.items[0].quantity == 2
+    assert cart.total == 686
+
+
+def test_adjust_quantity_cannot_implicitly_remove_item(service):
+
+    service.add_item("user1", "D0001", 1)
+
+    with pytest.raises(ValueError, match="use remove_from_cart"):
+        service.adjust_quantity(
+            "user1", "D0001", -1
+        )
+
+    cart = service.get_cart("user1")
+
+    assert len(cart.items) == 1
+    assert cart.items[0].quantity == 1
+    assert cart.total == 343
+
+
 def test_remove_item(service):
 
     service.add_item("user1", "D0001", 2)
