@@ -184,7 +184,7 @@ async def stream_order_status(
                 "type": "order_status",
                 "order": current.model_dump(mode="json"),
             }, default=str)
-            + "\\n\\n"
+            + "\n\n"
         )
 
         # Use the seeded status simulator; no external API or worker required.
@@ -198,7 +198,7 @@ async def stream_order_status(
                 yield (
                     "data: "
                     + json.dumps({"type": "error", "message": str(error)})
-                    + "\\n\\n"
+                    + "\n\n"
                 )
                 break
             yield (
@@ -207,7 +207,7 @@ async def stream_order_status(
                     "type": "order_status",
                     "order": current.model_dump(mode="json"),
                 }, default=str)
-                + "\\n\\n"
+                + "\n\n"
             )
 
     return StreamingResponse(
