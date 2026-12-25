@@ -39,6 +39,13 @@ from app.mcp.server import (
     track_order,
     cancel_order,
     get_preference_memory,
+    update_cart_item,
+    adjust_cart_item,
+    remove_from_cart,
+    get_order_history,
+    reorder_previous_order,
+    discover_food,
+    get_coupon_progress,
 )
 
 
@@ -153,6 +160,30 @@ CART RULES:
 8. Report the actual cart returned by the backend.
 
 9. The backend is the final authority for cart validation.
+10. For natural-language edits, choose the correct operation: update_cart_item sets
+    an exact quantity, adjust_cart_item changes quantity by a delta, and
+    remove_from_cart removes only the explicitly requested dish.
+11. Never guess a dish ID. Use the current cart or menu result to resolve the
+    requested dish before changing it.
+12. After a successful cart mutation, call view_cart at most once and report
+    the returned cart. Do not repeat a successful mutation.
+13. For reorder requests, consult get_order_history when the requested order
+    is not identified. Confirm which historical order is intended if ambiguous.
+    Use reorder_previous_order to restore it to the cart; this does not place
+    an order. Revalidate the returned cart and use the normal preview flow
+    before checkout.
+
+CONTEXTUAL DISCOVERY AND COUPONS:
+1. Use discover_food for requests based on mood, weather or occasion. Pass
+   only context supplied by the customer; do not claim live weather data.
+2. Contextual results are recommendations, not cart additions. Add a dish
+   only when the customer explicitly asks.
+3. Use get_coupon_progress when the customer asks about discounts, coupons,
+   savings or how close they are to a reward. Base any threshold suggestion
+   only on the returned progress and compatible add-ons.
+4. Never pressure the customer to spend more. State the remaining amount
+   accurately, and make clear that adding items is optional. Do not invent
+   coupon codes, thresholds, discounts or eligibility.
 
 PREVIEW RULES:
 
@@ -220,6 +251,13 @@ FUNCTIONS = {
     "track_order": track_order,
     "cancel_order": cancel_order,
     "get_preference_memory": get_preference_memory,
+    "update_cart_item": update_cart_item,
+    "adjust_cart_item": adjust_cart_item,
+    "remove_from_cart": remove_from_cart,
+    "get_order_history": get_order_history,
+    "reorder_previous_order": reorder_previous_order,
+    "discover_food": discover_food,
+    "get_coupon_progress": get_coupon_progress,
 }
 
 
@@ -337,6 +375,113 @@ DECLARATIONS = [
                 "order_id": {"type": "STRING"},
             },
             "required": ["order_id"],
+        },
+    ),
+    types.FunctionDeclaration(
+        name="update_cart_item",
+        description=(
+            "Set a cart item's exact final quantity. Use when the customer says "
+            "set, make it, or change it to a specific quantity. This replaces "
+            "the quantity; it does not add that many more."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "dish_id": {"type": "STRING"},
+                "quantity": {"type": "INTEGER"},
+            },
+            "required": ["dish_id", "quantity"],
+        },
+    ),
+    types.FunctionDeclaration(
+        name="adjust_cart_item",
+        description=(
+            "Increase or decrease a cart item's current quantity by the given "
+            "delta. Use for requests such as add one more or reduce by one. "
+            "Do not use when the customer specifies the desired final quantity."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "dish_id": {"type": "STRING"},
+                "quantity_delta": {"type": "INTEGER"},
+            },
+            "required": ["dish_id", "quantity_delta"],
+        },
+    ),
+    types.FunctionDeclaration(
+        name="remove_from_cart",
+        description=(
+            "Remove the specified dish from the current cart. Use only when "
+            "the customer explicitly asks to remove or delete that item."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "dish_id": {"type": "STRING"},
+            },
+            "required": ["dish_id"],
+        },
+    ),
+    types.FunctionDeclaration(
+        name="get_order_history",
+        description=(
+            "Retrieve the customer's recent order history so you can identify "
+            "a previous order they want to repeat. Use only the authenticated "
+            "customer's history."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "limit": {"type": "INTEGER"},
+            },
+        },
+    ),
+    types.FunctionDeclaration(
+        name="reorder_previous_order",
+        description=(
+            "Restore a specified previous order to the current cart. This "
+            "does not place an order. Use the exact order ID from the "
+            "authenticated customer's order history and then show the cart."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "order_id": {"type": "STRING"},
+            },
+            "required": ["order_id"],
+        },
+    ),
+    types.FunctionDeclaration(
+        name="discover_food",
+        description=(
+            "Recommend compatible dishes using customer-provided mood, "
+            "weather and occasion context. Weather is supplied by the "
+            "customer; this tool does not fetch live weather. Results do "
+            "not modify the cart."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "mood": {"type": "STRING"},
+                "weather": {"type": "STRING"},
+                "occasion": {"type": "STRING"},
+                "max_price": {"type": "NUMBER"},
+                "city": {"type": "STRING"},
+            },
+        },
+    ),
+    types.FunctionDeclaration(
+        name="get_coupon_progress",
+        description=(
+            "Check the customer's current coupon threshold progress and "
+            "backend-approved compatible add-on suggestions. Use when they "
+            "ask about coupons, discounts, savings or how much remains to "
+            "unlock an offer. Never invent offers or pressure spending."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {},
         },
     ),
 ]
