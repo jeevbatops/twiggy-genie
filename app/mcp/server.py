@@ -173,9 +173,42 @@ def get_user(access_token: str) -> dict:
 
 
 def get_preference_memory(access_token: str, limit: int = 10) -> dict:
-    """Return recent ordering preferences for the authenticated customer."""
+    """Return safe recent ordering preferences for the authenticated customer."""
     user = get_user(access_token)
-    return order_service.get_preference_memory(user["id"], limit=limit)
+    memory = order_service.get_preference_memory(user["id"], limit=limit)
+
+    # Historical orders can predate a customer's current dietary profile.
+    # Filter remembered dishes before exposing them to the language model.
+    allowed_dish_names = set()
+    allowed_restaurant_names = set()
+    for dish in dishes:
+        try:
+            check_dish_constraints(dish, user)
+        except ValueError:
+            continue
+        allowed_dish_names.add(dish.name)
+        restaurant = restaurant_map.get(dish.restaurant_id)
+        if restaurant:
+            allowed_restaurant_names.add(restaurant.name)
+
+    memory["frequent_dishes"] = [
+        item for item in memory.get("frequent_dishes", [])
+        if item[0] in allowed_dish_names
+    ]
+    memory["frequent_restaurants"] = [
+        item for item in memory.get("frequent_restaurants", [])
+        if item[0] in allowed_restaurant_names
+    ]
+    safe_recent = []
+    for order in memory.get("recent_orders", []):
+        safe_items = [
+            item for item in order.get("items", [])
+            if item.get("dish") in allowed_dish_names
+        ]
+        if safe_items:
+            safe_recent.append({**order, "items": safe_items})
+    memory["recent_orders"] = safe_recent
+    return memory
 
 
 
