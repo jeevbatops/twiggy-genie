@@ -485,3 +485,35 @@ This is a prototype and evaluation artifact. Do not place real customer
 credentials, production secrets or private database URLs in the
 repository. Use synthetic demo accounts and a dedicated evaluation
 database.
+
+## Latest implementation update — 26 December 2026
+
+This section supersedes earlier feature-status and test-count snapshots above where they differ.
+
+### M4 — Genie tool integration
+
+The Genie function registry now exposes the cart-editing, order-history/reorder and selected bonus-discovery tools:
+
+- `update_cart_item` and `adjust_cart_item` for exact-quantity and delta-based edits.
+- `remove_from_cart` for explicit item removal.
+- `get_order_history` and `reorder_previous_order`; reordering restores a cart and never places an order.
+- `discover_food` for customer-provided mood, weather and occasion context.
+- `get_coupon_progress` for backend-sourced coupon progress.
+
+Agent instructions require authoritative backend validation, prohibit inferred weather claims and invented coupon terms, and keep recommendations separate from cart mutations. A quantity adjustment cannot silently remove an item; explicit removal uses `remove_from_cart`.
+
+### M5 — High-value approval
+
+Orders above ₹2,000 require a separate, persisted approval associated with the valid confirmation. The MCP interface exposes `approve_high_value_order`; `place_order` does not accept a model-supplied `high_value_confirmed` Boolean. Genie itself does not invoke `place_order`; checkout remains behind the application confirmation flow.
+
+### Verification snapshot
+
+- M4 and M5 implementation changes are merged into `main`.
+- Render deployment is live; the deployed `/health` endpoint returned HTTP 200 with `{"status":"healthy"}`.
+- Local focused tests: 15 passed.
+- Local full test suite: 23 passed.
+- These local tests were run against the M4 feature commit before it was merged.
+- Authenticated live MCP `tools/list` verification remains a separate integration check; service health alone does not establish MCP tool interoperability.
+- No Gemini API calls or real order placements were used for the M4/M5 implementation checks.
+
+The older feature-status table and evaluation report above describe an earlier project snapshot; use this update for the M4/M5 implementation and test status. Other requirements retain their previously documented qualifications.
