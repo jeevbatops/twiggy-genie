@@ -361,12 +361,13 @@ class CartService:
             new_quantity = item.quantity + delta
 
             if new_quantity <= 0:
-                cart.items.remove(item)
-                if not cart.items:
-                    cart.restaurant_id = None
-            else:
-                item.quantity = new_quantity
-                item.line_total = item.unit_price * new_quantity
+                raise ValueError(
+                    "Quantity cannot be reduced below one; "
+                    "use remove_from_cart to remove the dish"
+                )
+
+            item.quantity = new_quantity
+            item.line_total = item.unit_price * new_quantity
 
             self._calculate_totals(cart)
             self._validate_cart(cart, user)
